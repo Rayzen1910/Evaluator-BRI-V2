@@ -14,7 +14,11 @@ import {
 import { AppSettings, HealthStatus, ScriptFile } from "../types";
 import { formatBytes } from "../utils/formatters";
 import { extractScriptText } from "../utils/scriptExtractor";
-import { normalizeApiKeys } from "../services/geminiClient";
+import {
+  normalizeApiKeys,
+  testAllApiKeys,
+  type KeyTestResult,
+} from "../services/geminiClient";
 
 function maskApiKey(key: string): string {
   const trimmed = key.trim();
@@ -96,6 +100,8 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
   const [freeAiDraft, setFreeAiDraft] = useState("");
   const [showFreeAiKey, setShowFreeAiKey] = useState(false);
   const [freeAiNotice, setFreeAiNotice] = useState<string | null>(null);
+  const [testingKeys, setTestingKeys] = useState(false);
+  const [keyTestResults, setKeyTestResults] = useState<KeyTestResult[]>([]);
 
   const geminiKeys = splitAndDedupeApiKeys(
     normalizeApiKeys(settings.geminiApiKeys),
@@ -109,6 +115,24 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
     normalizeApiKeys(settings.freeAiApiKeys),
     normalizeApiKeys(settings.freeAiApiKey)
   );
+  const totalSavedKeys =
+    geminiKeys.length + openRouterKeys.length + freeAiKeys.length;
+  const activeKeyTestCount = keyTestResults.filter((item) => item.ok).length;
+
+  const handleTestAllKeys = async () => {
+    if (testingKeys || totalSavedKeys === 0) return;
+    setTestingKeys(true);
+    try {
+      const results = await testAllApiKeys({
+        geminiKeys,
+        openRouterKeys,
+        freeAiKeys,
+      });
+      setKeyTestResults(results);
+    } finally {
+      setTestingKeys(false);
+    }
+  };
 
   const saveGeminiKeys = (nextKeys: string[]) => {
     const deduped = splitAndDedupeApiKeys(nextKeys);
@@ -1001,54 +1025,102 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                 </p>
               </div>
 
-              {/* 2. Section: Status Layanan Gemini (server-managed, no API key input UI) */}
+              {/* 2. Section: Status Semua Kunci */}
               <div className="flex flex-col gap-2">
                 <div className="flex items-center justify-between gap-3">
                   <span className="font-title text-[15px] leading-[22px] font-semibold text-light-on-surface">
-                    Layanan Evaluasi Gemini
+                    Status Semua Kunci
                   </span>
                   <span
                     role="status"
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[12px] leading-[14px] font-semibold ${
-                      health.geminiConfigured
-                        ? "bg-whatsapp-tint text-on-whatsapp-tint"
-                        : "bg-warning-tint text-on-warning-tint"
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[12px] leading-[14px] font-semibold tabular-nums ${
+                      keyTestResults.length === 0
+                        ? "bg-light-surface-subtle text-light-on-surface-muted"
+                        : activeKeyTestCount === keyTestResults.length
+                          ? "bg-whatsapp-tint text-on-whatsapp-tint"
+                          : activeKeyTestCount > 0
+                            ? "bg-warning-tint text-on-warning-tint"
+                            : "bg-danger-tint text-on-danger-tint"
                     }`}
                   >
                     <span
                       className={`w-1.5 h-1.5 rounded-full ${
-                        health.geminiConfigured ? "bg-whatsapp" : "bg-warning"
+                        keyTestResults.length === 0
+                          ? "bg-light-border-strong"
+                          : activeKeyTestCount === keyTestResults.length
+                            ? "bg-whatsapp"
+                            : activeKeyTestCount > 0
+                              ? "bg-warning"
+                              : "bg-danger"
                       }`}
                       aria-hidden="true"
                     />
                     <span>
-                      {health.geminiConfigured ? "Tersambung" : "Belum Terkonfigurasi"}
+                      {keyTestResults.length === 0
+                        ? "Belum Dites"
+                        : `${activeKeyTestCount}/${keyTestResults.length} Aktif`}
                     </span>
                   </span>
                 </div>
 
                 <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-[12px] bg-light-surface border border-light-border">
-                  <div className="min-w-0">
-                    <p className="text-[13px] leading-[19px] text-light-on-surface">
-                      Koneksi dikelola otomatis melalui server aplikasi.
-                    </p>
-                    <p className="text-[12px] leading-[16px] text-light-on-surface-muted">
-                      Model aktif: <span className="font-mono">{health.model || "gemini-helium"}</span>
-                    </p>
-                  </div>
+                  <p className="text-[13px] leading-[19px] text-light-on-surface-muted min-w-0">
+                    Tes semua kunci Gemini, OpenRouter, dan FreeAI sekaligus.
+                  </p>
                   <button
                     type="button"
-                    disabled={checkingHealth}
-                    onClick={onCheckHealth}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] bg-light-surface text-light-on-surface border border-light-border text-[13px] font-medium hover:bg-light-surface-subtle transition-colors shrink-0 whitespace-nowrap disabled:opacity-60"
+                    disabled={testingKeys || totalSavedKeys === 0}
+                    onClick={() => void handleTestAllKeys()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] bg-light-surface text-light-on-surface border border-light-border text-[13px] font-medium hover:bg-light-surface-subtle transition-colors shrink-0 whitespace-nowrap disabled:opacity-60 disabled:cursor-not-allowed"
                   >
                     <RefreshCw
-                      className={`w-3.5 h-3.5 ${checkingHealth ? "animate-spin" : ""}`}
+                      className={`w-3.5 h-3.5 ${testingKeys ? "animate-spin" : ""}`}
                       aria-hidden="true"
                     />
-                    <span>Cek Koneksi</span>
+                    <span>{testingKeys ? "Mengecek..." : "Cek Semua Kunci"}</span>
                   </button>
                 </div>
+
+                {keyTestResults.length > 0 && (
+                  <ul className="border border-light-border rounded-[12px] divide-y divide-light-border bg-light-surface overflow-hidden">
+                    {keyTestResults.map((item) => {
+                      const providerLabel =
+                        item.provider === "gemini"
+                          ? "Gemini"
+                          : item.provider === "openrouter"
+                            ? "OpenRouter"
+                            : "FreeAI";
+                      const pillClass =
+                        item.status === "active"
+                          ? "bg-whatsapp-tint text-on-whatsapp-tint"
+                          : item.status === "rate_limited"
+                            ? "bg-warning-tint text-on-warning-tint"
+                            : item.status === "invalid"
+                              ? "bg-danger-tint text-on-danger-tint"
+                              : "bg-light-surface-subtle text-light-on-surface-muted";
+                      return (
+                        <li
+                          key={`${item.provider}-${item.key}`}
+                          className="px-3.5 py-2 flex items-center justify-between gap-2 text-[12px] leading-[16px]"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="font-medium text-light-on-surface shrink-0">
+                              {providerLabel}
+                            </span>
+                            <span className="font-mono tabular-nums text-light-on-surface-muted truncate">
+                              {item.masked}
+                            </span>
+                          </div>
+                          <span
+                            className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] leading-[14px] font-semibold shrink-0 whitespace-nowrap ${pillClass}`}
+                          >
+                            {item.label}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
               </div>
 
               {/* 2. Section: Penilaian Otomatis (Read-only Info Box) */}

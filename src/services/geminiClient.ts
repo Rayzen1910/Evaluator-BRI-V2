@@ -1320,3 +1320,137 @@ export async function followUpWithFreeAi(
 
   throw lastError;
 }
+
+// ---------------------------------------------------------------------------
+// Tes cepat status semua kunci (tanpa memakan kuota chat)
+// ---------------------------------------------------------------------------
+
+export type KeyTestResult = {
+  provider: "gemini" | "openrouter" | "freeai";
+  key: string;
+  masked: string;
+  ok: boolean;
+  status: "active" | "rate_limited" | "invalid" | "error";
+  label: string;
+};
+
+const KEY_TEST_TIMEOUT_MS = 10_000;
+
+function maskKeyForTest(key: string): string {
+  const trimmed = key.trim();
+  if (trimmed.length <= 6) return "••••";
+  if (trimmed.length <= 10) return `${trimmed.slice(0, 2)}••••${trimmed.slice(-2)}`;
+  return `${trimmed.slice(0, 4)}••••${trimmed.slice(-4)}`;
+}
+
+async function testSingleApiKey(
+  provider: KeyTestResult["provider"],
+  key: string
+): Promise<KeyTestResult> {
+  const masked = maskKeyForTest(key);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), KEY_TEST_TIMEOUT_MS);
+
+  try {
+    let url: string;
+    const headers: Record<string, string> = {};
+
+    if (provider === "gemini") {
+      url = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`;
+    } else if (provider === "openrouter") {
+      url = "https://openrouter.ai/api/v1/auth/key";
+      headers.Authorization = `Bearer ${key}`;
+    } else {
+      url = "https://www.freeai.com/api/v1/models";
+      headers.Authorization = `Bearer ${key}`;
+    }
+
+    const response = await fetch(url, {
+      method: "GET",
+      headers,
+      signal: controller.signal,
+    });
+
+    if (response.ok) {
+      return {
+        provider,
+        key,
+        masked,
+        ok: true,
+        status: "active",
+        label: "Aktif",
+      };
+    }
+
+    if (response.status === 429 || response.status === 503) {
+      return {
+        provider,
+        key,
+        masked,
+        ok: false,
+        status: "rate_limited",
+        label: "Limit / Sibuk",
+      };
+    }
+
+    if (
+      response.status === 400 ||
+      response.status === 401 ||
+      response.status === 403
+    ) {
+      return {
+        provider,
+        key,
+        masked,
+        ok: false,
+        status: "invalid",
+        label: "Tidak Valid",
+      };
+    }
+
+    return {
+      provider,
+      key,
+      masked,
+      ok: false,
+      status: "error",
+      label: "Gagal Cek",
+    };
+  } catch {
+    return {
+      provider,
+      key,
+      masked,
+      ok: false,
+      status: "error",
+      label: "Gagal Cek",
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function testAllApiKeys(params: {
+  geminiKeys?: string[];
+  openRouterKeys?: string[];
+  freeAiKeys?: string[];
+}): Promise<KeyTestResult[]> {
+  const tasks: Array<Promise<KeyTestResult>> = [];
+  for (const key of normalizeApiKeys(params.geminiKeys)) {
+    tasks.push(testSingleApiKey("gemini", key));
+  }
+  for (const key of normalizeApiKeys(params.openRouterKeys)) {
+    tasks.push(testSingleApiKey("openrouter", key));
+  }
+  for (const key of normalizeApiKeys(params.freeAiKeys)) {
+    tasks.push(testSingleApiKey("freeai", key));
+  }
+  if (tasks.length === 0) return [];
+  const settled = await Promise.allSettled(tasks);
+  return settled
+    .filter(
+      (item): item is PromiseFulfilledResult<KeyTestResult> =>
+        item.status === "fulfilled"
+    )
+    .map((item) => item.value);
+}
