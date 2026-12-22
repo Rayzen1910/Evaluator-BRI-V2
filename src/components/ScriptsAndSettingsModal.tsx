@@ -23,6 +23,27 @@ function maskApiKey(key: string): string {
   return `${trimmed.slice(0, 4)}••••${trimmed.slice(-4)}`;
 }
 
+/** Pisahkan kunci berdasarkan baris baru, koma, titik koma, atau spasi, lalu hapus duplikat berdasarkan teks kunci penuh. */
+function splitAndDedupeApiKeys(
+  ...sources: Array<string[] | string | undefined>
+): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const source of sources) {
+    const items = Array.isArray(source) ? source : source ? [source] : [];
+    for (const item of items) {
+      if (typeof item !== "string") continue;
+      for (const token of item.split(/[\s,;]+/)) {
+        const cleaned = token.trim();
+        if (!cleaned || seen.has(cleaned)) continue;
+        seen.add(cleaned);
+        result.push(cleaned);
+      }
+    }
+  }
+  return result;
+}
+
 interface ScriptsAndSettingsModalProps {
   open: boolean;
   activeTab: "skrip" | "pengaturan";
@@ -68,45 +89,73 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
   const [confirmClearHistory, setConfirmClearHistory] = useState(false);
   const [geminiDraft, setGeminiDraft] = useState("");
   const [showGeminiKey, setShowGeminiKey] = useState(false);
+  const [geminiNotice, setGeminiNotice] = useState<string | null>(null);
   const [openRouterDraft, setOpenRouterDraft] = useState("");
   const [showOpenRouterKey, setShowOpenRouterKey] = useState(false);
+  const [openRouterNotice, setOpenRouterNotice] = useState<string | null>(null);
 
-  const geminiKeys = normalizeApiKeys(
-    settings.geminiApiKeys?.length ? settings.geminiApiKeys : settings.geminiApiKey
+  const geminiKeys = splitAndDedupeApiKeys(
+    normalizeApiKeys(settings.geminiApiKeys),
+    normalizeApiKeys(settings.geminiApiKey)
   );
-  const openRouterKeys = normalizeApiKeys(
-    settings.openRouterApiKeys?.length
-      ? settings.openRouterApiKeys
-      : settings.openRouterApiKey
+  const openRouterKeys = splitAndDedupeApiKeys(
+    normalizeApiKeys(settings.openRouterApiKeys),
+    normalizeApiKeys(settings.openRouterApiKey)
   );
 
   const saveGeminiKeys = (nextKeys: string[]) => {
-    const normalized = normalizeApiKeys(nextKeys);
+    const deduped = splitAndDedupeApiKeys(nextKeys);
     onUpdateSettings({
-      geminiApiKeys: normalized,
-      geminiApiKey: normalized[0] ?? "",
+      geminiApiKeys: deduped,
+      geminiApiKey: deduped[0] ?? "",
     });
   };
 
   const saveOpenRouterKeys = (nextKeys: string[]) => {
-    const normalized = normalizeApiKeys(nextKeys);
+    const deduped = splitAndDedupeApiKeys(nextKeys);
     onUpdateSettings({
-      openRouterApiKeys: normalized,
-      openRouterApiKey: normalized[0] ?? "",
+      openRouterApiKeys: deduped,
+      openRouterApiKey: deduped[0] ?? "",
     });
   };
 
   const handleAddGeminiKeys = (rawInput = geminiDraft) => {
-    const incoming = normalizeApiKeys(rawInput);
+    const incoming = splitAndDedupeApiKeys(rawInput);
     if (incoming.length === 0) return;
-    saveGeminiKeys([...geminiKeys, ...incoming]);
+    const existingSet = new Set(geminiKeys);
+    const added = incoming.filter((k) => !existingSet.has(k));
+    if (added.length === 0) {
+      setGeminiNotice("Kunci tersebut sudah ada di daftar.");
+      setGeminiDraft("");
+      return;
+    }
+    saveGeminiKeys([...geminiKeys, ...added]);
+    const skipped = incoming.length - added.length;
+    setGeminiNotice(
+      skipped > 0
+        ? `${added.length} kunci ditambahkan (${skipped} sudah ada).`
+        : `${added.length} kunci ditambahkan.`
+    );
     setGeminiDraft("");
   };
 
   const handleAddOpenRouterKeys = (rawInput = openRouterDraft) => {
-    const incoming = normalizeApiKeys(rawInput);
+    const incoming = splitAndDedupeApiKeys(rawInput);
     if (incoming.length === 0) return;
-    saveOpenRouterKeys([...openRouterKeys, ...incoming]);
+    const existingSet = new Set(openRouterKeys);
+    const added = incoming.filter((k) => !existingSet.has(k));
+    if (added.length === 0) {
+      setOpenRouterNotice("Kunci tersebut sudah ada di daftar.");
+      setOpenRouterDraft("");
+      return;
+    }
+    saveOpenRouterKeys([...openRouterKeys, ...added]);
+    const skipped = incoming.length - added.length;
+    setOpenRouterNotice(
+      skipped > 0
+        ? `${added.length} kunci ditambahkan (${skipped} sudah ada).`
+        : `${added.length} kunci ditambahkan.`
+    );
     setOpenRouterDraft("");
   };
 
@@ -114,6 +163,8 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
     if (open) {
       setGeminiDraft("");
       setOpenRouterDraft("");
+      setGeminiNotice(null);
+      setOpenRouterNotice(null);
     }
   }, [open]);
 
@@ -526,23 +577,24 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                 </div>
 
                 {geminiKeys.length > 0 && (
-                  <ul className="flex flex-wrap gap-2">
+                  <ul className="flex flex-col gap-1.5">
                     {geminiKeys.map((key) => (
                       <li
                         key={key}
-                        className="inline-flex items-center gap-1.5 pl-2.5 pr-1 py-1 rounded-[8px] bg-light-surface-subtle border border-light-border text-[12px] leading-[16px] text-light-on-surface"
+                        className="flex items-center justify-between gap-2 pl-3 pr-1.5 py-1.5 rounded-[8px] bg-light-surface-subtle border border-light-border text-[12px] leading-[16px] text-light-on-surface"
                       >
-                        <span className="font-mono tabular-nums">
+                        <span className="font-mono tabular-nums truncate">
                           {maskApiKey(key)}
                         </span>
                         <button
                           type="button"
-                          onClick={() =>
-                            saveGeminiKeys(geminiKeys.filter((k) => k !== key))
-                          }
+                          onClick={() => {
+                            saveGeminiKeys(geminiKeys.filter((k) => k !== key));
+                            setGeminiNotice(null);
+                          }}
                           aria-label={`Hapus kunci ${maskApiKey(key)}`}
                           title="Hapus kunci"
-                          className="inline-flex items-center justify-center w-6 h-6 rounded-[6px] text-light-on-surface-muted hover:bg-danger-tint hover:text-danger transition-colors"
+                          className="inline-flex items-center justify-center w-7 h-7 rounded-[6px] text-light-on-surface-muted hover:bg-danger-tint hover:text-danger transition-colors shrink-0"
                         >
                           <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                         </button>
@@ -551,30 +603,38 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                   </ul>
                 )}
 
-                <div className="flex items-center gap-2">
+                <div className="flex items-start gap-2">
                   <div className="relative flex-1 min-w-0">
-                    <input
+                    <textarea
                       id="gemini-api-key"
-                      type={showGeminiKey ? "text" : "password"}
+                      rows={2}
                       value={geminiDraft}
-                      onChange={(e) => setGeminiDraft(e.target.value)}
+                      onChange={(e) => {
+                        setGeminiDraft(e.target.value);
+                        if (geminiNotice) setGeminiNotice(null);
+                      }}
                       onPaste={(e) => {
                         const pasted = e.clipboardData.getData("text");
-                        if (/[\n\r,]/.test(pasted)) {
+                        if (/[\s,;]/.test(pasted.trim())) {
                           e.preventDefault();
                           handleAddGeminiKeys(pasted);
                         }
                       }}
                       onKeyDown={(e) => {
-                        if (e.key === "Enter") {
+                        if (e.key === "Enter" && !e.shiftKey) {
                           e.preventDefault();
-                          handleAddGeminiKeys();
+                          handleAddGeminiKeys(e.currentTarget.value);
                         }
                       }}
-                      placeholder="Tempel satu atau banyak kunci"
+                      placeholder="Tempel satu atau banyak kunci (baris baru, koma, titik koma, atau spasi)"
                       autoComplete="off"
                       spellCheck={false}
-                      className="w-full px-3.5 py-2 pr-10 rounded-[10px] bg-light-surface border border-light-border text-[14px] leading-[20px] text-light-on-surface placeholder:text-light-on-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                      style={
+                        showGeminiKey
+                          ? undefined
+                          : ({ WebkitTextSecurity: "disc" } as React.CSSProperties)
+                      }
+                      className="w-full px-3.5 py-2 pr-10 rounded-[10px] bg-light-surface border border-light-border text-[14px] leading-[20px] text-light-on-surface placeholder:text-light-on-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary resize-none"
                     />
                     <button
                       type="button"
@@ -582,7 +642,7 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                       aria-label={showGeminiKey ? "Sembunyikan kunci" : "Tampilkan kunci"}
                       aria-pressed={showGeminiKey}
                       title={showGeminiKey ? "Sembunyikan kunci" : "Tampilkan kunci"}
-                      className="absolute right-1 top-1/2 -translate-y-1/2 inline-flex items-center justify-center w-8 h-8 rounded-[8px] text-light-on-surface-muted hover:bg-light-surface-subtle hover:text-light-on-surface transition-colors"
+                      className="absolute right-1 top-1.5 inline-flex items-center justify-center w-8 h-8 rounded-[8px] text-light-on-surface-muted hover:bg-light-surface-subtle hover:text-light-on-surface transition-colors"
                     >
                       {showGeminiKey ? (
                         <EyeOff className="w-[18px] h-[18px]" aria-hidden="true" />
@@ -600,8 +660,17 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                   </button>
                 </div>
 
+                {geminiNotice && (
+                  <p
+                    role="status"
+                    className="text-[12px] leading-[16px] text-primary font-medium"
+                  >
+                    {geminiNotice}
+                  </p>
+                )}
+
                 <p className="text-[12px] leading-[16px] text-light-on-surface-muted">
-                  Jika satu kunci penuh, sistem otomatis pindah ke kunci berikutnya. Bisa tempel banyak kunci sekaligus (dipisah baris baru atau koma). Kunci hanya disimpan di browser komputer ini.
+                  Jika satu kunci penuh, sistem otomatis pindah ke kunci berikutnya. Bisa tempel banyak kunci sekaligus (dipisah baris baru, koma, titik koma, atau spasi). Kunci hanya disimpan di browser komputer ini.
                 </p>
                 <p className="text-[12px] leading-[16px]">
                   <a
@@ -647,25 +716,26 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                 </div>
 
                 {openRouterKeys.length > 0 && (
-                  <ul className="flex flex-wrap gap-2">
+                  <ul className="flex flex-col gap-1.5">
                     {openRouterKeys.map((key) => (
                       <li
                         key={key}
-                        className="inline-flex items-center gap-1.5 pl-2.5 pr-1 py-1 rounded-[8px] bg-light-surface-subtle border border-light-border text-[12px] leading-[16px] text-light-on-surface"
+                        className="flex items-center justify-between gap-2 pl-3 pr-1.5 py-1.5 rounded-[8px] bg-light-surface-subtle border border-light-border text-[12px] leading-[16px] text-light-on-surface"
                       >
-                        <span className="font-mono tabular-nums">
+                        <span className="font-mono tabular-nums truncate">
                           {maskApiKey(key)}
                         </span>
                         <button
                           type="button"
-                          onClick={() =>
+                          onClick={() => {
                             saveOpenRouterKeys(
                               openRouterKeys.filter((k) => k !== key)
-                            )
-                          }
+                            );
+                            setOpenRouterNotice(null);
+                          }}
                           aria-label={`Hapus kunci ${maskApiKey(key)}`}
                           title="Hapus kunci"
-                          className="inline-flex items-center justify-center w-6 h-6 rounded-[6px] text-light-on-surface-muted hover:bg-danger-tint hover:text-danger transition-colors"
+                          className="inline-flex items-center justify-center w-7 h-7 rounded-[6px] text-light-on-surface-muted hover:bg-danger-tint hover:text-danger transition-colors shrink-0"
                         >
                           <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                         </button>
@@ -674,30 +744,38 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                   </ul>
                 )}
 
-                <div className="flex items-center gap-2">
+                <div className="flex items-start gap-2">
                   <div className="relative flex-1 min-w-0">
-                    <input
+                    <textarea
                       id="openrouter-api-key"
-                      type={showOpenRouterKey ? "text" : "password"}
+                      rows={2}
                       value={openRouterDraft}
-                      onChange={(e) => setOpenRouterDraft(e.target.value)}
+                      onChange={(e) => {
+                        setOpenRouterDraft(e.target.value);
+                        if (openRouterNotice) setOpenRouterNotice(null);
+                      }}
                       onPaste={(e) => {
                         const pasted = e.clipboardData.getData("text");
-                        if (/[\n\r,]/.test(pasted)) {
+                        if (/[\s,;]/.test(pasted.trim())) {
                           e.preventDefault();
                           handleAddOpenRouterKeys(pasted);
                         }
                       }}
                       onKeyDown={(e) => {
-                        if (e.key === "Enter") {
+                        if (e.key === "Enter" && !e.shiftKey) {
                           e.preventDefault();
-                          handleAddOpenRouterKeys();
+                          handleAddOpenRouterKeys(e.currentTarget.value);
                         }
                       }}
-                      placeholder="Tempel satu atau banyak kunci"
+                      placeholder="Tempel satu atau banyak kunci (baris baru, koma, titik koma, atau spasi)"
                       autoComplete="off"
                       spellCheck={false}
-                      className="w-full px-3.5 py-2 pr-10 rounded-[10px] bg-light-surface border border-light-border text-[14px] leading-[20px] text-light-on-surface placeholder:text-light-on-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                      style={
+                        showOpenRouterKey
+                          ? undefined
+                          : ({ WebkitTextSecurity: "disc" } as React.CSSProperties)
+                      }
+                      className="w-full px-3.5 py-2 pr-10 rounded-[10px] bg-light-surface border border-light-border text-[14px] leading-[20px] text-light-on-surface placeholder:text-light-on-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary resize-none"
                     />
                     <button
                       type="button"
@@ -705,7 +783,7 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                       aria-label={showOpenRouterKey ? "Sembunyikan kunci" : "Tampilkan kunci"}
                       aria-pressed={showOpenRouterKey}
                       title={showOpenRouterKey ? "Sembunyikan kunci" : "Tampilkan kunci"}
-                      className="absolute right-1 top-1/2 -translate-y-1/2 inline-flex items-center justify-center w-8 h-8 rounded-[8px] text-light-on-surface-muted hover:bg-light-surface-subtle hover:text-light-on-surface transition-colors"
+                      className="absolute right-1 top-1.5 inline-flex items-center justify-center w-8 h-8 rounded-[8px] text-light-on-surface-muted hover:bg-light-surface-subtle hover:text-light-on-surface transition-colors"
                     >
                       {showOpenRouterKey ? (
                         <EyeOff className="w-[18px] h-[18px]" aria-hidden="true" />
@@ -722,6 +800,15 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                     Tambah
                   </button>
                 </div>
+
+                {openRouterNotice && (
+                  <p
+                    role="status"
+                    className="text-[12px] leading-[16px] text-primary font-medium"
+                  >
+                    {openRouterNotice}
+                  </p>
+                )}
 
                 <p className="text-[12px] leading-[16px] text-light-on-surface-muted">
                   Dipakai untuk tanya-jawab cepat. Jika satu kunci penuh, sistem otomatis pindah ke kunci berikutnya. Jika kosong, chat otomatis memakai Gemini.

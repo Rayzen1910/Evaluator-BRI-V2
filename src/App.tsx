@@ -102,10 +102,25 @@ export default function App() {
     normalizeSessions(INITIAL_SESSIONS)
   );
   const [scripts, setScripts] = useState<ScriptFile[]>(INITIAL_SCRIPTS);
-  const [settings, setSettings] = useState<AppSettings>(() => ({
-    ...DEFAULT_SETTINGS,
-    ...loadFromStorage<Partial<AppSettings>>(STORAGE_KEYS.settings, {}),
-  }));
+  const [settings, setSettings] = useState<AppSettings>(() => {
+    const stored = loadFromStorage<Partial<AppSettings>>(STORAGE_KEYS.settings, {});
+    const hydratedGeminiKeys = normalizeApiKeys([
+      ...(Array.isArray(stored.geminiApiKeys) ? stored.geminiApiKeys : []),
+      ...(stored.geminiApiKey ? [stored.geminiApiKey] : []),
+    ]);
+    const hydratedOpenRouterKeys = normalizeApiKeys([
+      ...(Array.isArray(stored.openRouterApiKeys) ? stored.openRouterApiKeys : []),
+      ...(stored.openRouterApiKey ? [stored.openRouterApiKey] : []),
+    ]);
+    return {
+      ...DEFAULT_SETTINGS,
+      ...stored,
+      geminiApiKeys: hydratedGeminiKeys,
+      geminiApiKey: hydratedGeminiKeys[0] ?? "",
+      openRouterApiKeys: hydratedOpenRouterKeys,
+      openRouterApiKey: hydratedOpenRouterKeys[0] ?? "",
+    };
+  });
 
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const storageLoadedRef = useRef(false);
@@ -1026,7 +1041,36 @@ export default function App() {
         }
         onDeleteScript={(id) => setScripts((prev) => prev.filter((s) => s.id !== id))}
         onClearAllScripts={() => setScripts([])}
-        onUpdateSettings={(patch) => setSettings((prev) => ({ ...prev, ...patch }))}
+        onUpdateSettings={(patch) =>
+          setSettings((prev) => {
+            const next: AppSettings = { ...prev, ...patch };
+            if ("geminiApiKeys" in patch) {
+              const cleaned = normalizeApiKeys(patch.geminiApiKeys);
+              next.geminiApiKeys = cleaned;
+              next.geminiApiKey = cleaned[0] ?? "";
+            } else if ("geminiApiKey" in patch) {
+              const cleaned = normalizeApiKeys([
+                ...(Array.isArray(prev.geminiApiKeys) ? prev.geminiApiKeys : []),
+                ...(patch.geminiApiKey ? [patch.geminiApiKey] : []),
+              ]);
+              next.geminiApiKeys = cleaned;
+              next.geminiApiKey = cleaned[0] ?? "";
+            }
+            if ("openRouterApiKeys" in patch) {
+              const cleaned = normalizeApiKeys(patch.openRouterApiKeys);
+              next.openRouterApiKeys = cleaned;
+              next.openRouterApiKey = cleaned[0] ?? "";
+            } else if ("openRouterApiKey" in patch) {
+              const cleaned = normalizeApiKeys([
+                ...(Array.isArray(prev.openRouterApiKeys) ? prev.openRouterApiKeys : []),
+                ...(patch.openRouterApiKey ? [patch.openRouterApiKey] : []),
+              ]);
+              next.openRouterApiKeys = cleaned;
+              next.openRouterApiKey = cleaned[0] ?? "";
+            }
+            return next;
+          })
+        }
         onClearHistory={() => {
           setSessions([]);
           setActiveSessionId(null);
