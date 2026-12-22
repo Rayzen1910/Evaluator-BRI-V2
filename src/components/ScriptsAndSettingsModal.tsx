@@ -1,8 +1,9 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   CloudUpload,
   Eye,
+  EyeOff,
   FileText,
   Loader2,
   RefreshCw,
@@ -11,6 +12,8 @@ import {
   X,
 } from "lucide-react";
 import { AppSettings, HealthStatus, ScriptFile } from "../types";
+import { formatBytes } from "../utils/formatters";
+import { extractScriptText } from "../utils/scriptExtractor";
 
 interface ScriptsAndSettingsModalProps {
   open: boolean;
@@ -54,6 +57,14 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
   const [previewScript, setPreviewScript] = useState<ScriptFile | null>(null);
   const [confirmClearScripts, setConfirmClearScripts] = useState(false);
   const [confirmClearHistory, setConfirmClearHistory] = useState(false);
+  const [geminiDraft, setGeminiDraft] = useState("");
+  const [showGeminiKey, setShowGeminiKey] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setGeminiDraft(settings.geminiApiKey ?? "");
+    }
+  }, [open, settings.geminiApiKey]);
 
   if (!open) return null;
 
@@ -68,29 +79,22 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
     const errors: string[] = [];
 
     for (const file of files) {
-      const formData = new FormData();
-      formData.append("file", file);
-
       try {
-        const res = await fetch("/api/scripts/extract", {
-          method: "POST",
-          body: formData,
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          errors.push(`${file.name}: ${data?.error || "Gagal membaca file."}`);
-          continue;
-        }
+        const content = await extractScriptText(file);
         added.push({
           id: `script-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-          name: data.name || file.name,
-          sizeLabel: data.sizeLabel || `${Math.max(1, Math.round(file.size / 1024))} KB`,
+          name: file.name,
+          sizeLabel: formatBytes(file.size),
           active: true,
-          content: data.content || "",
+          content,
           uploadedAt: Date.now(),
         });
-      } catch {
-        errors.push(`${file.name}: Gagal terhubung ke server.`);
+      } catch (err) {
+        const message =
+          err instanceof Error && err.message
+            ? err.message
+            : "File ini tidak dapat dibaca. Coba unggah file lain.";
+        errors.push(`${file.name}: ${message}`);
       }
     }
 
@@ -409,7 +413,91 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
             )
           ) : (
             <div className="flex flex-col gap-5">
-              {/* 1. Section: Status Layanan Gemini (server-managed, no API key input UI) */}
+              {/* 1. Section: Kunci Gemini per pengguna (disimpan hanya di browser ini) */}
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-3">
+                  <label
+                    htmlFor="gemini-api-key"
+                    className="font-title text-[15px] leading-[22px] font-semibold text-light-on-surface"
+                  >
+                    Kunci Gemini
+                  </label>
+                  <span
+                    role="status"
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[12px] leading-[14px] font-semibold ${
+                      settings.geminiApiKey?.trim()
+                        ? "bg-whatsapp-tint text-on-whatsapp-tint"
+                        : "bg-warning-tint text-on-warning-tint"
+                    }`}
+                  >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        settings.geminiApiKey?.trim() ? "bg-whatsapp" : "bg-warning"
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <span>{settings.geminiApiKey?.trim() ? "Tersambung" : "Belum Diisi"}</span>
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1 min-w-0">
+                    <input
+                      id="gemini-api-key"
+                      type={showGeminiKey ? "text" : "password"}
+                      value={geminiDraft}
+                      onChange={(e) => setGeminiDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          onUpdateSettings({ geminiApiKey: geminiDraft.trim() });
+                        }
+                      }}
+                      placeholder="Tempel kunci di sini"
+                      autoComplete="off"
+                      spellCheck={false}
+                      className="w-full px-3.5 py-2 pr-10 rounded-[10px] bg-light-surface border border-light-border text-[14px] leading-[20px] text-light-on-surface placeholder:text-light-on-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowGeminiKey((v) => !v)}
+                      aria-label={showGeminiKey ? "Sembunyikan kunci" : "Tampilkan kunci"}
+                      aria-pressed={showGeminiKey}
+                      title={showGeminiKey ? "Sembunyikan kunci" : "Tampilkan kunci"}
+                      className="absolute right-1 top-1/2 -translate-y-1/2 inline-flex items-center justify-center w-8 h-8 rounded-[8px] text-light-on-surface-muted hover:bg-light-surface-subtle hover:text-light-on-surface transition-colors"
+                    >
+                      {showGeminiKey ? (
+                        <EyeOff className="w-[18px] h-[18px]" aria-hidden="true" />
+                      ) : (
+                        <Eye className="w-[18px] h-[18px]" aria-hidden="true" />
+                      )}
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onUpdateSettings({ geminiApiKey: geminiDraft.trim() })}
+                    className="px-4 py-2 rounded-[10px] bg-primary text-on-primary text-[14px] leading-[20px] font-medium hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary shrink-0"
+                  >
+                    Simpan
+                  </button>
+                </div>
+
+                <p className="text-[12px] leading-[16px] text-light-on-surface-muted">
+                  Kunci hanya disimpan di browser komputer ini.
+                </p>
+                <p className="text-[12px] leading-[16px]">
+                  <a
+                    href="https://aistudio.google.com/apikey"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-primary font-medium hover:underline"
+                  >
+                    Cara buat kunci gratis
+                  </a>
+                </p>
+              </div>
+
+              {/* 2. Section: Status Layanan Gemini (server-managed, no API key input UI) */}
               <div className="flex flex-col gap-2">
                 <div className="flex items-center justify-between gap-3">
                   <span className="font-title text-[15px] leading-[22px] font-semibold text-light-on-surface">

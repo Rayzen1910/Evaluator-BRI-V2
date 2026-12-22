@@ -69,7 +69,8 @@ export interface ScriptFile {
 
 export interface AppSettings {
   fastModeAudioOnly: boolean;
-  keepScreenAwake: boolean;
+  geminiApiKey?: string;
+  keepScreenAwake?: boolean;
   unitName: string;
   slaLimit: string;
   includeTimestampsInWa: boolean;

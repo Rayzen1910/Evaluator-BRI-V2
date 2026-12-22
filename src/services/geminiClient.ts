@@ -1,0 +1,725 @@
+import { GoogleGenAI } from "@google/genai";
+import type {
+  AppSettings,
+  EvaluationResult,
+  EvaluationSession,
+} from "../types";
+
+/** Urutan model yang dicoba bergantian saat layanan sedang sibuk. */
+export const GEMINI_MODEL_CHAIN = [
+  "gemini-helium",
+  "gemini-4-hydrogen",
+  "gemini-3.8-flash",
+  "gemini-3.6-flash",
+] as const;
+
+export interface CallWithModelFallbackOptions {
+  perModelTimeoutMs?: number;
+  onStatus?: (message: string) => void;
+}
+
+export interface CallWithModelFallbackResult<T> {
+  result: T;
+  modelUsed: string;
+}
+
+// Pesan untuk pengguna: selalu Bahasa Indonesia sehari-hari,
+// tanpa singkatan teknis, kode tertentu, atau nama model.
+const MSG_KEY_REQUIRED =
+  "Kunci Gemini belum diisi. Silakan isi dulu di Pengaturan, lalu coba lagi.";
+const MSG_KEY_INVALID =
+  "Kunci Gemini yang dipakai belum dapat digunakan. Silakan periksa kembali kunci di Pengaturan, lalu coba lagi.";
+const MSG_BUSY_RETRYING =
+  "Layanan sedang ramai, kami mencoba cara lain sebentar ya...";
+const MSG_BUSY_FINAL =
+  "Maaf, layanan kami sedang sangat ramai saat ini. Silakan tunggu sebentar lalu coba lagi.";
+const MSG_BAD_REQUEST =
+  "Maaf, data yang dikirim belum dapat diproses. Silakan periksa kembali berkas atau catatan Anda, lalu coba lagi.";
+const MSG_GENERIC =
+  "Maaf, proses belum berhasil. Silakan coba lagi sebentar lagi.";
+const MSG_EMPTY_RESULT =
+  "Maaf, hasil penilaian belum berhasil didapatkan. Silakan coba lagi.";
+const MSG_FILE_NOT_READY =
+  "Maaf, penyiapan rekaman terlalu lama. Silakan coba lagi sebentar lagi atau gunakan rekaman yang lebih pendek.";
+const MSG_FILE_FAILED =
+  "Maaf, rekaman belum dapat diproses. Silakan periksa kembali berkasnya, lalu coba lagi.";
+const MSG_CANCELLED = "Proses penilaian dibatalkan. Silakan coba lagi bila ingin melanjutkan.";
+
+const DEFAULT_TIMEOUT_MS = 120_000;
+const EVALUATE_TIMEOUT_MS = 240_000;
+const FOLLOW_UP_TIMEOUT_MS = 120_000;
+/** Batas keras menunggu rekaman diunggah siap dipakai (menit berjalan/sebenarnya). */
+export const MAX_WAIT_READY_MS = 120_000;
+const FILE_POLL_INTERVAL_MS = 3_000;
+const FILE_UPLOAD_TIMEOUT_MS = 300_000;
+const FILE_DELETE_TIMEOUT_MS = 15_000;
+
+class TimeoutError extends Error {
+  readonly timedOut = true;
+  constructor() {
+    super("timeout");
+    this.name = "TimeoutError";
+  }
+}
+
+/** Error internal yang boleh dicoba lagi dengan cara lain. */
+class RetryableError extends Error {
+  readonly status = 503;
+  constructor(message: string) {
+    super(message);
+    this.name = "RetryableError";
+  }
+}
+
+function errorStatus(err: unknown): number | undefined {
+  if (!err || typeof err !== "object") return undefined;
+  const raw = err as { status?: unknown; statusCode?: unknown; code?: unknown };
+  for (const value of [raw.status, raw.statusCode, raw.code]) {
+    const n =
+      typeof value === "number"
+        ? value
+        : typeof value === "string" && /^\d+$/.test(value)
+          ? Number(value)
+          : NaN;
+    if (Number.isFinite(n) && n >= 100 && n < 600) return n;
+  }
+  const message = err instanceof Error ? err.message : String(err);
+  const match = message.match(/\b(400|401|403|429|500|502|503|504)\b/);
+  return match ? Number(match[1]) : undefined;
+}
+
+function errorText(err: unknown): string {
+  if (err instanceof Error) return `${err.name} ${err.message}`;
+  return String(err ?? "");
+}
+
+function isTimeoutError(err: unknown): boolean {
+  return (
+    err instanceof TimeoutError ||
+    (err as { timedOut?: unknown })?.timedOut === true ||
+    /\btimeout\b|timed\s*out|deadline/i.test(errorText(err))
+  );
+}
+
+/** Kesalahan kunci/izin: berhenti sekarang, jangan ganti cara. */
+function isAuthError(err: unknown): boolean {
+  const status = errorStatus(err);
+  const text = errorText(err);
+  if (status === 401 || status === 403) return true;
+  return /api[_ ]?key.*(invalid|permission)|invalid.*api[_ ]?key|PERMISSION_DENIED|UNAUTHENTICATED|api_key_invalid/i.test(
+    text
+  );
+}
+
+/** Layanan sibuk/penuh: langsung ganti ke cara berikutnya. */
+function isRetryableError(err: unknown): boolean {
+  if (isTimeoutError(err)) return true;
+  const status = errorStatus(err);
+  if (status === 503 || status === 429) return true;
+  const text = errorText(err);
+  return (
+    /high demand|overloaded|overload|unavailable|resource_exhausted|rate.?limit|too many requests|quota/i.test(
+      text
+    ) || /\b503\b|\b429\b/.test(text)
+  );
+}
+
+function toPlainError(err: unknown): Error {
+  const status = errorStatus(err);
+  if (isAuthError(err)) return new Error(MSG_KEY_INVALID);
+  if (status === 400) return new Error(MSG_BAD_REQUEST);
+  if (isRetryableError(err)) return new Error(MSG_BUSY_FINAL);
+  const plain = new Error(MSG_GENERIC);
+  (plain as { cause?: unknown }).cause = err;
+  return plain;
+}
+
+function withTimeout<T>(work: Promise<T>, timeoutMs: number): Promise<T> {
+  if (!timeoutMs || timeoutMs <= 0) return work;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new TimeoutError()), timeoutMs);
+  });
+  return Promise.race([work, timeout]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
+/**
+ * Menjalankan `fn` dengan model pertama. Jika layanan sedang sibuk/penuh
+ * atau waktunya habis, otomatis lanjut ke model berikutnya. Jika kunci
+ * bermasalah, langsung berhenti dan memberi tahu pengguna dengan jelas.
+ */
+export async function callWithModelFallback<T>(
+  fn: (model: string) => Promise<T>,
+  options?: CallWithModelFallbackOptions
+): Promise<CallWithModelFallbackResult<T>> {
+  const perModelTimeoutMs = options?.perModelTimeoutMs ?? DEFAULT_TIMEOUT_MS;
+  let lastError: unknown;
+
+  for (let i = 0; i < GEMINI_MODEL_CHAIN.length; i++) {
+    const model = GEMINI_MODEL_CHAIN[i];
+    try {
+      const result = await withTimeout(fn(model), perModelTimeoutMs);
+      return { result, modelUsed: model };
+    } catch (err) {
+      lastError = err;
+      const isLast = i === GEMINI_MODEL_CHAIN.length - 1;
+
+      // Kunci tidak valid / data ditolak: berhenti, tidak perlu ganti cara.
+      if (isAuthError(err) || errorStatus(err) === 400) {
+        throw toPlainError(err);
+      }
+
+      if (isRetryableError(err)) {
+        if (isLast) throw new Error(MSG_BUSY_FINAL);
+        options?.onStatus?.(MSG_BUSY_RETRYING);
+        continue;
+      }
+
+      throw toPlainError(err);
+    }
+  }
+
+  throw toPlainError(lastError);
+}
+
+function resolveApiKey(
+  apiKey: string | undefined,
+  settings?: Pick<AppSettings, "geminiApiKey">
+): string {
+  const key = (apiKey ?? settings?.geminiApiKey ?? "").trim();
+  if (!key) throw new Error(MSG_KEY_REQUIRED);
+  return key;
+}
+
+function createClient(apiKey: string): GoogleGenAI {
+  return new GoogleGenAI({ apiKey });
+}
+
+function inferMimeType(name: string, fallback: string): string {
+  if (fallback && fallback !== "application/octet-stream") return fallback;
+  const ext = name.toLowerCase().split(".").pop() ?? "";
+  const map: Record<string, string> = {
+    mp4: "video/mp4",
+    mov: "video/quicktime",
+    webm: "video/webm",
+    mkv: "video/x-matroska",
+    avi: "video/x-video",
+    mp3: "audio/mpeg",
+    wav: "audio/wav",
+    m4a: "audio/mp4",
+    ogg: "audio/ogg",
+    aac: "audio/aac",
+    flac: "audio/flac",
+  };
+  return map[ext] || fallback || "application/octet-stream";
+}
+
+async function blobToBase64(blob: Blob): Promise<string> {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error(MSG_CANCELLED));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new Error(MSG_CANCELLED));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+interface UploadedMedia {
+  uri: string;
+  name: string;
+}
+
+/**
+ * Mengunggah rekaman lewat penyimpanan berkas, lalu menunggu sampai siap
+ * dengan batas keras MAX_WAIT_READY_MS. Semua pesan ke pengguna berbahasa
+ * sehari-hari, tanpa istilah teknis.
+ */
+async function uploadMediaAndWaitReady(
+  ai: GoogleGenAI,
+  media: Blob,
+  mediaName: string,
+  mimeType: string,
+  onStatus?: (message: string) => void,
+  signal?: AbortSignal
+): Promise<UploadedMedia> {
+  const kindWord = mimeType.startsWith("audio/") ? "audio" : "video";
+  if (signal?.aborted) throw new Error(MSG_CANCELLED);
+  onStatus?.(`Mengunggah ${kindWord}...`);
+
+  const fileToUpload =
+    media instanceof File && media.type
+      ? media
+      : new File([media], mediaName || `rekaman.${kindWord}`, { type: mimeType });
+
+  let uploaded: Awaited<ReturnType<typeof ai.files.upload>>;
+  try {
+    uploaded = await withTimeout(
+      ai.files.upload({
+        file: fileToUpload,
+        config: { mimeType, displayName: mediaName || undefined },
+      }),
+      FILE_UPLOAD_TIMEOUT_MS
+    );
+  } catch (err) {
+    if (signal?.aborted) throw new Error(MSG_CANCELLED);
+    if (isTimeoutError(err)) throw new Error(MSG_FILE_NOT_READY);
+    throw toPlainError(err);
+  }
+
+  const fileName = uploaded.name ?? "";
+  const uriOf = (f: typeof uploaded) => f.uri ?? f.name ?? "";
+  if (String(uploaded.state ?? "") === "ACTIVE" && uriOf(uploaded)) {
+    return { uri: uriOf(uploaded), name: fileName };
+  }
+  if (String(uploaded.state ?? "") === "FAILED") {
+    throw new Error(MSG_FILE_FAILED);
+  }
+  if (!fileName) throw new Error(MSG_FILE_FAILED);
+
+  onStatus?.(`Menyiapkan ${kindWord}...`);
+  const deadline = Date.now() + MAX_WAIT_READY_MS;
+  for (;;) {
+    if (signal?.aborted) throw new Error(MSG_CANCELLED);
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new Error(MSG_FILE_NOT_READY);
+    await sleep(Math.min(FILE_POLL_INTERVAL_MS, remaining), signal);
+
+    let current: typeof uploaded;
+    try {
+      current = await withTimeout(ai.files.get({ name: fileName }), 30_000);
+    } catch (err) {
+      if (signal?.aborted) throw new Error(MSG_CANCELLED);
+      if (isAuthError(err) || errorStatus(err) === 400) throw toPlainError(err);
+      // Gangguan sesaat saat memeriksa kesiapan: lanjutkan sampai batas waktu.
+      continue;
+    }
+    const state = String(current.state ?? "");
+    if (state === "ACTIVE") {
+      const uri = uriOf(current);
+      if (!uri) throw new Error(MSG_FILE_FAILED);
+      return { uri, name: fileName };
+    }
+    if (state === "FAILED") throw new Error(MSG_FILE_FAILED);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Penilaian roleplay (satu kali proses): aturan tetap dulu,
+// lalu skrip aktif & catatan penilai setelahnya.
+// ---------------------------------------------------------------------------
+
+interface ScriptLike {
+  name: string;
+  content: string;
+}
+
+export interface EvaluateRoleplayDirectParams {
+  /** Kunci Gemini milik pengguna, misalnya dari pengaturan aplikasi. */
+  apiKey?: string;
+  settings?: Pick<AppSettings, "geminiApiKey" | "fastModeAudioOnly" | "unitName" | "slaLimit">;
+  media?: File | Blob | null;
+  mediaName?: string;
+  mediaMimeType?: string;
+  note?: string;
+  userNote?: string;
+  role?: string;
+  requestedRole?: string;
+  selectedRole?: string;
+  activeScripts?: ScriptLike[];
+  unitName?: string;
+  slaLimit?: string;
+  durationHint?: string;
+  /** Mode cepat: nilai suara & skrip saja, abaikan penilaian gambar/gerak. */
+  audioOnlyFastMode?: boolean;
+  audioOnly?: boolean;
+  fastModeAudioOnly?: boolean;
+  onStatus?: (message: string) => void;
+  perModelTimeoutMs?: number;
+  /** Batalkan proses (mis. keluar halaman) — dibersihkan dengan pesan ramah. */
+  signal?: AbortSignal;
+}
+
+const STATIC_EVALUATION_RULES = `Anda adalah penilai roleplay layanan BRI yang objektif, teliti, dan konstruktif.
+Tugas Anda menilai sesi roleplay layanan perbankan BRI (Teller, Customer Service/CS, Mantri, atau Satpam) berdasarkan panduan skrip aktif yang diberikan pada bagian setelah aturan ini.
+
+Aturan penilaian:
+1. Gunakan Bahasa Indonesia yang profesional, lugas, dan mudah dipahami staf unit kerja.
+2. Selalu rujuk waktu kejadian yang akurat dengan format [MM:SS] bila menilai rekaman atau bila transkrip mencantumkan waktu.
+3. Bandingkan setiap tahapan dengan skrip aktif dan batas waktu layanan yang diberikan.
+4. Tetapkan status keseluruhan:
+   - "Sesuai Standar": minimal 85% poin penilaian terpenuhi dan batas waktu utama aman.
+   - "Perlu Perbaikan": 60%-84% poin penilaian terpenuhi, atau ada batas waktu terlampaui / salam penting terlewat.
+   - "Kurang Standar": kurang dari 60% poin penilaian terpenuhi, atau ada pelanggaran standar utama.
+5. Bila mode hanya suara dipilih atau input hanya berupa teks, jelaskan pada catatan gambar & gerak bahwa penilaian tersebut dilewati sesuai mode yang dipilih.
+6. Angka poin penilaian pada ringkasan angka harus cocok persis dengan jumlah terpenuhi/total dari daftar penilaian.
+7. Jangan mengarang kejadian yang tidak terlihat/terdengar. Bila tidak terdengar, nyatakan tidak terdengar.`;
+
+const EVALUATION_SCHEMA = {
+  type: "object",
+  properties: {
+    staffName: { type: "string", description: "Nama staf yang dinilai jika terdeteksi, atau 'Staf' jika tidak disebut." },
+    role: { type: "string", description: "Role yang terdeteksi, mis. 'Teller', 'CS', 'Mantri', 'Satpam', atau 'Satpam CS'." },
+    unitName: { type: "string", description: "Nama unit kerja BRI." },
+    duration: { type: "string", description: "Durasi sesi dalam format MM:SS." },
+    overallStatus: {
+      type: "string",
+      enum: ["Sesuai Standar", "Perlu Perbaikan", "Kurang Standar"],
+    },
+    summary: { type: "string", description: "Ringkasan 2-3 kalimat tentang performa dan temuan utama." },
+    kpis: {
+      type: "array",
+      description: "Maksimal 3 metrik ringkas seperti batas waktu layanan dan poin penilaian.",
+      items: {
+        type: "object",
+        properties: {
+          label: { type: "string" },
+          value: { type: "string" },
+          status: { type: "string", enum: ["ok", "warning", "danger", "neutral"] },
+        },
+        required: ["label", "value", "status"],
+      },
+    },
+    transcript: {
+      type: "array",
+      description: "Transkrip penting dengan waktu [MM:SS].",
+      items: {
+        type: "object",
+        properties: {
+          timestamp: { type: "string" },
+          speaker: { type: "string" },
+          text: { type: "string" },
+          flagged: { type: "boolean" },
+        },
+        required: ["timestamp", "speaker", "text"],
+      },
+    },
+    checklist: {
+      type: "array",
+      description: "Daftar poin penilaian sesuai skrip aktif (6-12 poin).",
+      items: {
+        type: "object",
+        properties: {
+          item: { type: "string" },
+          passed: { type: "boolean" },
+          timestamp: { type: "string" },
+          note: { type: "string" },
+        },
+        required: ["item", "passed"],
+      },
+    },
+    visualNotes: { type: "string", description: "Catatan kontak mata, senyum, sikap tubuh, atau alasan bila dilewati." },
+    fullExplanation: { type: "string", description: "Penjelasan pembinaan lengkap dan langkah perbaikan yang konkret." },
+  },
+  required: [
+    "staffName",
+    "role",
+    "unitName",
+    "duration",
+    "overallStatus",
+    "summary",
+    "kpis",
+    "transcript",
+    "checklist",
+    "visualNotes",
+    "fullExplanation",
+  ],
+} as const;
+
+function normalizeEvaluation(raw: unknown, fallbackRole: string): EvaluationResult {
+  const data = (raw ?? {}) as Partial<EvaluationResult>;
+  const checklist = Array.isArray(data.checklist) ? data.checklist : [];
+  const passed = checklist.filter((c) => c?.passed).length;
+
+  const statuses: EvaluationResult["overallStatus"][] = [
+    "Sesuai Standar",
+    "Perlu Perbaikan",
+    "Kurang Standar",
+  ];
+  const overallStatus = statuses.includes(data.overallStatus as never)
+    ? (data.overallStatus as EvaluationResult["overallStatus"])
+    : passed / Math.max(checklist.length, 1) >= 0.85
+      ? "Sesuai Standar"
+      : passed / Math.max(checklist.length, 1) >= 0.6
+        ? "Perlu Perbaikan"
+        : "Kurang Standar";
+
+  const kpis = (Array.isArray(data.kpis) ? data.kpis : []).map((kpi) => {
+    const isChecklistKpi = /poin|checklist/i.test(kpi?.label ?? "");
+    return {
+      label: String(kpi?.label ?? ""),
+      value: isChecklistKpi ? `${passed}/${checklist.length}` : String(kpi?.value ?? ""),
+      status: (["ok", "warning", "danger", "neutral"].includes(kpi?.status as string)
+        ? kpi.status
+        : "neutral") as EvaluationResult["kpis"][number]["status"],
+    };
+  });
+
+  return {
+    staffName: String(data.staffName || "Staf"),
+    role: String(data.role || fallbackRole || "Otomatis"),
+    unitName: String(data.unitName || ""),
+    duration: String(data.duration || ""),
+    overallStatus,
+    summary: String(data.summary || ""),
+    kpis,
+    transcript: Array.isArray(data.transcript) ? data.transcript : [],
+    checklist,
+    visualNotes: String(data.visualNotes || ""),
+    fullExplanation: String(data.fullExplanation || ""),
+  };
+}
+
+/**
+ * Menilai satu roleplay dalam satu kali proses langsung dari peramban.
+ * Mengembalikan hasil dengan bentuk yang sama seperti selama ini.
+ */
+export async function evaluateRoleplayDirect(
+  params: EvaluateRoleplayDirectParams
+): Promise<EvaluationResult> {
+  const apiKey = resolveApiKey(params.apiKey, params.settings);
+  const ai = createClient(apiKey);
+
+  const audioOnlyFastMode = Boolean(
+    params.audioOnlyFastMode ??
+      params.audioOnly ??
+      params.fastModeAudioOnly ??
+      params.settings?.fastModeAudioOnly ??
+      false
+  );
+  const note = (params.note ?? params.userNote ?? "").trim();
+  const requestedRole = (
+    params.role ??
+    params.requestedRole ??
+    params.selectedRole ??
+    "Otomatis"
+  ).trim();
+  const unitName = (params.unitName ?? params.settings?.unitName ?? "Unit Sukorame").trim();
+  const slaLimit = (params.slaLimit ?? params.settings?.slaLimit ?? "02:00").trim();
+  const activeScripts = (params.activeScripts ?? []).slice(0, 10);
+
+  if (!params.media && !note) {
+    throw new Error(
+      "Lampirkan rekaman roleplay atau tulis catatan/transkrip terlebih dahulu."
+    );
+  }
+
+  // Bagian dinamis (skrip aktif, lalu catatan penilai) selalu setelah aturan tetap.
+  const scriptsBlock =
+    activeScripts.length > 0
+      ? activeScripts
+          .map((s, i) => `### Skrip Aktif ${i + 1}: ${s.name}\n${String(s.content ?? "").slice(0, 8000)}`)
+          .join("\n\n")
+      : "Tidak ada berkas skrip khusus yang diunggah. Gunakan standar umum kualitas layanan perbankan BRI (salam pembuka, verifikasi kebutuhan, solusi akurat sesuai batas waktu, tawaran bantuan lanjutan, dan salam penutup).";
+
+  const mediaName =
+    params.mediaName ??
+    (params.media instanceof File ? params.media.name : "") ??
+    "rekaman roleplay";
+  const mimeType = params.media
+    ? inferMimeType(mediaName, params.mediaMimeType ?? params.media.type)
+    : "application/octet-stream";
+
+  const dynamicPrompt = [
+    `=== SKRIP & PANDUAN AKTIF ===`,
+    scriptsBlock,
+    ``,
+    `=== DATA PENILAIAN (setelah skrip di atas) ===`,
+    `- Role pilihan: ${requestedRole}`,
+    `- Unit kerja: ${unitName}`,
+    `- Target batas waktu layanan: ${slaLimit}`,
+    `- Mode penilaian: ${audioOnlyFastMode ? "Mode Cepat (hanya suara & skrip, tanpa penilaian gambar/gerak)" : mimeType.startsWith("video/") ? "Lengkap (rekaman, suara & skrip)" : "Suara / teks & skrip"}`,
+    params.durationHint ? `- Durasi rekaman: ${params.durationHint}` : "",
+    params.media ? `- Nama berkas: ${mediaName}` : "- Input: catatan / skenario roleplay",
+    note
+      ? `- Catatan/instruksi tambahan penilai: ${note}`
+      : "- Catatan tambahan: Evaluasi menyeluruh sesuai standar BRI.",
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  type TextPart = { type: "text"; text: string };
+  type MediaPart =
+    | { type: "video"; mime_type: string; data?: string; uri?: string }
+    | { type: "audio"; mime_type: string; data?: string; uri?: string };
+  const inputContent: Array<TextPart | MediaPart> = [];
+
+  // Rekaman selalu diunggah lewat penyimpanan berkas bila tersedia (termasuk
+  // video besar), bukan ditempel sebagai data langsung, supaya tidak kena
+  // batas ukuran data tempel. Data langsung hanya untuk berkas lain yang kecil.
+  let uploadedFileName: string | null = null;
+  const isVideoOrAudio =
+    mimeType.startsWith("video/") || mimeType.startsWith("audio/");
+  // Semua video/audio diunggah lewat penyimpanan berkas (bukan data tempel),
+  // terutama berkas besar di atas 4 MB.
+  const useFileApi = Boolean(params.media && isVideoOrAudio);
+
+  try {
+    if (params.media && useFileApi) {
+      const uploaded = await uploadMediaAndWaitReady(
+        ai,
+        params.media,
+        mediaName,
+        mimeType,
+        params.onStatus,
+        params.signal
+      );
+      uploadedFileName = uploaded.name || null;
+      if (mimeType.startsWith("audio/")) {
+        inputContent.push({ type: "audio", mime_type: mimeType, uri: uploaded.uri });
+      } else {
+        inputContent.push({ type: "video", mime_type: mimeType, uri: uploaded.uri });
+      }
+    } else if (params.media) {
+      const base64Data = await blobToBase64(params.media);
+      if (mimeType.startsWith("audio/")) {
+        inputContent.push({ type: "audio", mime_type: mimeType, data: base64Data });
+      } else if (mimeType.startsWith("video/")) {
+        inputContent.push({ type: "video", mime_type: mimeType, data: base64Data });
+      }
+    }
+    inputContent.push({ type: "text", text: dynamicPrompt });
+
+    if (params.signal?.aborted) throw new Error(MSG_CANCELLED);
+    params.onStatus?.("Sedang menilai roleplay...");
+
+    const { result } = await callWithModelFallback(
+      async (model) => {
+        if (params.signal?.aborted) throw new Error(MSG_CANCELLED);
+        const interaction = await ai.interactions.create({
+          model,
+          system_instruction: STATIC_EVALUATION_RULES,
+          input: inputContent,
+          store: false,
+          response_format: {
+            type: "text",
+            mime_type: "application/json",
+            schema: EVALUATION_SCHEMA,
+          },
+        });
+        const rawText = interaction.output_text?.trim();
+        if (!rawText) throw new RetryableError(MSG_EMPTY_RESULT);
+        try {
+          return normalizeEvaluation(JSON.parse(rawText), requestedRole);
+        } catch {
+          throw new RetryableError(MSG_EMPTY_RESULT);
+        }
+      },
+      {
+        perModelTimeoutMs: params.perModelTimeoutMs ?? EVALUATE_TIMEOUT_MS,
+        onStatus: params.onStatus,
+      }
+    );
+
+    return result;
+  } catch (err) {
+    if (params.signal?.aborted) throw new Error(MSG_CANCELLED);
+    throw err;
+  } finally {
+    // Pembersihan terbaik saja: jangan gagalkan penilaian bila gagal menghapus.
+    if (uploadedFileName) {
+      try {
+        await withTimeout(
+          ai.files.delete({ name: uploadedFileName }),
+          FILE_DELETE_TIMEOUT_MS
+        );
+      } catch {
+        // Abaikan: berkas akan kedaluwarsa sendiri di sisi layanan.
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Pertanyaan lanjutan atas hasil penilaian
+// ---------------------------------------------------------------------------
+
+export interface FollowUpDirectParams {
+  apiKey?: string;
+  settings?: Pick<AppSettings, "geminiApiKey">;
+  session?: Pick<EvaluationSession, "evaluation"> | { evaluation: EvaluationResult };
+  evaluation?: EvaluationResult;
+  question: string;
+  activeScripts?: ScriptLike[];
+  onStatus?: (message: string) => void;
+  perModelTimeoutMs?: number;
+}
+
+const STATIC_FOLLOW_UP_RULES = `Anda adalah penilai roleplay BRI yang menjawab pertanyaan lanjutan mengenai hasil penilaian roleplay.
+Jawab singkat, jelas, langsung ke inti, dan dalam Bahasa Indonesia yang santun.
+Sebutkan waktu kejadian [MM:SS] persis dari data penilaian bila relevan.
+Jangan mengarang informasi di luar data penilaian dan skrip yang diberikan setelah aturan ini.`;
+
+/** Menjawab satu pertanyaan lanjutan langsung dari peramban. */
+export async function followUpDirect(
+  params: FollowUpDirectParams
+): Promise<string> {
+  const apiKey = resolveApiKey(params.apiKey, params.settings);
+  const ai = createClient(apiKey);
+
+  const question = (params.question ?? "").trim();
+  if (!question) throw new Error("Pertanyaan tidak boleh kosong.");
+  const evaluation = params.evaluation ?? params.session?.evaluation;
+  if (!evaluation) throw new Error("Data hasil penilaian tidak ditemukan.");
+
+  const scriptsContext =
+    params.activeScripts && params.activeScripts.length > 0
+      ? params.activeScripts
+          .slice(0, 5)
+          .map((s) => `- ${s.name}: ${String(s.content ?? "").slice(0, 2000)}`)
+          .join("\n")
+      : "Tidak ada skrip tambahan.";
+
+  // Data hasil penilaian & pertanyaan selalu setelah aturan tetap.
+  const dynamicPrompt = [
+    `=== DATA HASIL PENILAIAN ===`,
+    JSON.stringify(evaluation, null, 2),
+    ``,
+    `=== RINGKASAN SKRIP AKTIF ===`,
+    scriptsContext,
+    ``,
+    `=== PERTANYAAN PENILAI ===`,
+    question,
+  ].join("\n");
+
+  params.onStatus?.("Mencari jawaban dari hasil penilaian...");
+
+  const { result } = await callWithModelFallback(
+    async (model) => {
+      const interaction = await ai.interactions.create({
+        model,
+        system_instruction: STATIC_FOLLOW_UP_RULES,
+        input: dynamicPrompt,
+        store: false,
+      });
+      const answer = interaction.output_text?.trim();
+      if (!answer) throw new RetryableError(MSG_EMPTY_RESULT);
+      return answer;
+    },
+    {
+      perModelTimeoutMs: params.perModelTimeoutMs ?? FOLLOW_UP_TIMEOUT_MS,
+      onStatus: params.onStatus,
+    }
+  );
+
+  return result;
+}

@@ -39,11 +39,20 @@ import { EvaluationCard } from "./components/EvaluationCard";
 import { RichTextWithTimestamps } from "./components/RichTextWithTimestamps";
 import { ScriptsAndSettingsModal } from "./components/ScriptsAndSettingsModal";
 import { GeminiCheckModal } from "./components/GeminiCheckModal";
+import { evaluateRoleplayDirect, followUpDirect } from "./services/geminiClient";
+import {
+  loadStoredScripts,
+  loadStoredSessions,
+  saveStoredScripts,
+  saveStoredSessions,
+} from "./services/storage";
 
+const MSG_NO_KEY =
+  "Kunci Gemini belum diisi. Silakan isi dulu di Pengaturan, lalu coba lagi.";
+
+// Only small `settings` stays in localStorage; sessions/scripts live in IndexedDB.
 const STORAGE_KEYS = {
-  sessions: "bri_roleplay_sessions_v3",
-  scripts: "bri_roleplay_scripts_v3",
-  settings: "bri_roleplay_settings_v3",
+  settings: "bri_roleplay_settings_v4",
 };
 
 const ROLE_OPTIONS: RoleOption[] = ["Otomatis", "Teller", "CS", "Mantri", "Satpam"];
@@ -83,21 +92,18 @@ function normalizeSessions(list: EvaluationSession[]): EvaluationSession[] {
 }
 
 export default function App() {
+  // Placeholder seed shown until the async IndexedDB load resolves on mount.
   const [sessions, setSessions] = useState<EvaluationSession[]>(() =>
-    normalizeSessions(loadFromStorage(STORAGE_KEYS.sessions, INITIAL_SESSIONS))
+    normalizeSessions(INITIAL_SESSIONS)
   );
-  const [scripts, setScripts] = useState<ScriptFile[]>(() =>
-    loadFromStorage(STORAGE_KEYS.scripts, INITIAL_SCRIPTS)
-  );
+  const [scripts, setScripts] = useState<ScriptFile[]>(INITIAL_SCRIPTS);
   const [settings, setSettings] = useState<AppSettings>(() => ({
     ...DEFAULT_SETTINGS,
     ...loadFromStorage<Partial<AppSettings>>(STORAGE_KEYS.settings, {}),
   }));
 
-  const [activeSessionId, setActiveSessionId] = useState<string | null>(() => {
-    const saved = loadFromStorage<EvaluationSession[]>(STORAGE_KEYS.sessions, INITIAL_SESSIONS);
-    return saved[0]?.id ?? null;
-  });
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const storageLoadedRef = useRef(false);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [modalTab, setModalTab] = useState<"skrip" | "pengaturan">("skrip");
@@ -129,21 +135,36 @@ export default function App() {
   const threadEndRef = useRef<HTMLDivElement | null>(null);
   const roleDropdownRef = useRef<HTMLDivElement | null>(null);
 
-  // Persist to localStorage
+  // Load sessions/scripts from IndexedDB (migrating localStorage data once)
   useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEYS.sessions, JSON.stringify(sessions));
-    } catch {
-      // Ignore quota errors
-    }
+    let cancelled = false;
+    void (async () => {
+      const [storedSessions, storedScripts] = await Promise.all([
+        loadStoredSessions(),
+        loadStoredScripts(),
+      ]);
+      if (cancelled) return;
+      const nextSessions = normalizeSessions(storedSessions ?? INITIAL_SESSIONS);
+      setSessions(nextSessions);
+      setScripts(storedScripts ?? INITIAL_SCRIPTS);
+      setActiveSessionId(nextSessions[0]?.id ?? null);
+      storageLoadedRef.current = true;
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Persist to IndexedDB, but only after the initial load so placeholder
+  // seed data never overwrites stored histories.
+  useEffect(() => {
+    if (!storageLoadedRef.current) return;
+    void saveStoredSessions(sessions).catch(() => {});
   }, [sessions]);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEYS.scripts, JSON.stringify(scripts));
-    } catch {
-      // Ignore quota errors
-    }
+    if (!storageLoadedRef.current) return;
+    void saveStoredScripts(scripts).catch(() => {});
   }, [scripts]);
 
   useEffect(() => {
@@ -195,10 +216,18 @@ export default function App() {
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
+  const hasDirectKey = Boolean(settings.geminiApiKey?.trim());
+  const serverConfigured = Boolean(
+    health.geminiConfigured ||
+      (health as HealthStatus & { configured?: boolean }).configured
+  );
+  const canEvaluate = hasDirectKey || serverConfigured;
+
   // Wake lock during active evaluation when keepScreenAwake is enabled
   useEffect(() => {
-    if (!submitting || !settings.keepScreenAwake) return;
+    if (!submitting || settings.keepScreenAwake === false) return;
     let wakeLock: { release: () => Promise<void> } | null = null;
+    let cancelled = false;
     const nav = navigator as Navigator & {
       wakeLock?: { request: (type: "screen") => Promise<{ release: () => Promise<void> }> };
     };
@@ -206,6 +235,10 @@ export default function App() {
       nav.wakeLock
         .request("screen")
         .then((lock) => {
+          if (cancelled) {
+            void lock.release().catch(() => {});
+            return;
+          }
           wakeLock = lock;
         })
         .catch(() => {
@@ -213,6 +246,7 @@ export default function App() {
         });
     }
     return () => {
+      cancelled = true;
       if (wakeLock) {
         wakeLock.release().catch(() => {});
       }
@@ -232,7 +266,8 @@ export default function App() {
 
   const handleAttachFile = async (file: File) => {
     setErrorBanner(null);
-    if (file.size > 25 * 1024 * 1024) {
+    // Batas 25 MB hanya untuk jalur server; kunci sendiri melewati batas itu.
+    if (!hasDirectKey && file.size > 25 * 1024 * 1024) {
       setErrorBanner(
         "Ukuran file video/audio melebihi 25 MB. Kompres video atau gunakan file yang lebih ringan."
       );
@@ -278,6 +313,10 @@ export default function App() {
 
     // If inside an active session AND no new media attached -> send follow-up Q&A
     if (activeSession && !attachedFile) {
+      if (!canEvaluate) {
+        setErrorBanner(MSG_NO_KEY);
+        return;
+      }
       const userMsgId = `fu-u-${Date.now()}`;
       setSessions((prev) =>
         prev.map((s) =>
@@ -297,20 +336,33 @@ export default function App() {
       setSubmitLabel("Mencari jawaban dari hasil evaluasi...");
 
       try {
-        const res = await fetch("/api/followup", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            session: activeSession,
+        const activeScriptList = scripts
+          .filter((s) => s.active)
+          .map((s) => ({ name: s.name, content: s.content }));
+        let answer: string;
+        if (hasDirectKey) {
+          answer = await followUpDirect({
+            apiKey: settings.geminiApiKey,
+            evaluation: activeSession.evaluation,
             question: trimmed,
-            activeScripts: scripts
-              .filter((s) => s.active)
-              .map((s) => ({ name: s.name, content: s.content })),
-          }),
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          throw new Error(data?.error || "Gagal mendapatkan jawaban dari Gemini.");
+            activeScripts: activeScriptList,
+            onStatus: setSubmitLabel,
+          });
+        } else {
+          const res = await fetch("/api/followup", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              session: activeSession,
+              question: trimmed,
+              activeScripts: activeScriptList,
+            }),
+          });
+          const data = await res.json();
+          if (!res.ok) {
+            throw new Error(data?.error || "Maaf, jawaban belum berhasil didapatkan. Silakan coba lagi.");
+          }
+          answer = data.answer;
         }
 
         setSessions((prev) =>
@@ -323,7 +375,7 @@ export default function App() {
                     {
                       id: `fu-a-${Date.now()}`,
                       sender: "assistant",
-                      text: data.answer,
+                      text: answer,
                       createdAt: Date.now(),
                     },
                   ],
@@ -347,6 +399,10 @@ export default function App() {
     }
 
     // Otherwise -> run a NEW roleplay evaluation
+    if (!canEvaluate) {
+      setErrorBanner(MSG_NO_KEY);
+      return;
+    }
     setSubmitting(true);
     setSubmitLabel(
       attachedFile
@@ -362,37 +418,50 @@ export default function App() {
     const roleToSend = selectedRole;
 
     try {
-      const formData = new FormData();
-      if (fileToSend) {
-        formData.append("media", fileToSend);
-      }
-      formData.append("note", noteToSend);
-      formData.append("role", roleToSend);
-      formData.append("audioOnly", String(settings.fastModeAudioOnly));
-      formData.append("unitName", settings.unitName || "Unit Sukorame");
-      formData.append("slaLimit", settings.slaLimit || "02:00");
-      if (durToSend) {
-        formData.append("durationHint", durToSend);
-      }
-      formData.append(
-        "activeScripts",
-        JSON.stringify(
-          scripts
-            .filter((s) => s.active)
-            .map((s) => ({ name: s.name, content: s.content }))
-        )
-      );
+      const activeScriptList = scripts
+        .filter((s) => s.active)
+        .map((s) => ({ name: s.name, content: s.content }));
+      let evaluation: EvaluationResult;
+      if (hasDirectKey) {
+        evaluation = await evaluateRoleplayDirect({
+          apiKey: settings.geminiApiKey,
+          media: fileToSend,
+          mediaName: fileToSend?.name,
+          mediaMimeType: fileToSend?.type,
+          note: noteToSend,
+          role: roleToSend,
+          activeScripts: activeScriptList,
+          unitName: settings.unitName || "Unit Sukorame",
+          slaLimit: settings.slaLimit || "02:00",
+          durationHint: durToSend,
+          audioOnlyFastMode: settings.fastModeAudioOnly,
+          onStatus: setSubmitLabel,
+        });
+      } else {
+        const formData = new FormData();
+        if (fileToSend) {
+          formData.append("media", fileToSend);
+        }
+        formData.append("note", noteToSend);
+        formData.append("role", roleToSend);
+        formData.append("audioOnly", String(settings.fastModeAudioOnly));
+        formData.append("unitName", settings.unitName || "Unit Sukorame");
+        formData.append("slaLimit", settings.slaLimit || "02:00");
+        if (durToSend) {
+          formData.append("durationHint", durToSend);
+        }
+        formData.append("activeScripts", JSON.stringify(activeScriptList));
 
-      const res = await fetch("/api/evaluate", {
-        method: "POST",
-        body: formData,
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data?.error || "Gagal mengevaluasi roleplay.");
+        const res = await fetch("/api/evaluate", {
+          method: "POST",
+          body: formData,
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data?.error || "Maaf, penilaian belum berhasil dilakukan. Silakan coba lagi.");
+        }
+        evaluation = data.evaluation as EvaluationResult;
       }
-
-      const evaluation = data.evaluation as EvaluationResult;
       const now = Date.now();
       const roleplayTitle = formatRoleplayTitle(evaluation.role || roleToSend);
       const newSession: EvaluationSession = {
@@ -523,6 +592,28 @@ export default function App() {
             </div>
           )}
 
+          {!canEvaluate && (
+            <div
+              role="status"
+              className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-[12px] bg-warning-tint border border-warning/20 text-on-warning-tint text-[13px] leading-[20px]"
+            >
+              <span>
+                Kunci Gemini belum diisi, jadi penilaian belum dapat dimulai.
+                Silakan isi Kunci Gemini di Pengaturan terlebih dahulu.
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setModalTab("pengaturan");
+                  setModalOpen(true);
+                }}
+                className="font-medium text-primary hover:underline whitespace-nowrap"
+              >
+                Buka Pengaturan
+              </button>
+            </div>
+          )}
+
           {!activeSession ? (
             <div className="flex-1 flex flex-col justify-center py-8 gap-6">
               <div className="flex flex-col gap-1.5 max-w-xl">
@@ -530,8 +621,21 @@ export default function App() {
                   Mulai Evaluasi Roleplay Baru
                 </h2>
                 <p className="text-[14px] leading-[22px] text-light-on-surface-muted text-pretty">
-                  Unggah rekaman video atau audio roleplay staf BRI, atau langsung tempel
-                  transkrip percakapan di kolom bawah untuk dinilai otomatis sesuai skrip aktif.
+                  {sessions.length === 0 ? (
+                    <>
+                      Selamat datang. Belum ada riwayat evaluasi — silakan unggah
+                      rekaman video atau audio roleplay staf BRI di bawah ini, lalu
+                      tambahkan skrip panduannya melalui tombol Kelola Skrip agar
+                      penilaian sesuai dengan skrip aktif. Anda juga dapat langsung
+                      menempel transkrip percakapan di kolom bawah.
+                    </>
+                  ) : (
+                    <>
+                      Unggah rekaman video atau audio roleplay staf BRI, atau langsung
+                      tempel transkrip percakapan di kolom bawah untuk dinilai otomatis
+                      sesuai skrip aktif.
+                    </>
+                  )}
                 </p>
               </div>
 
@@ -573,7 +677,7 @@ export default function App() {
                       </>
                     ) : (
                       <>
-                        atau <span className="text-primary font-medium">klik untuk memilih</span> (.mp4, .mov, .webm, .mp3, .wav, .m4a — maks. 25 MB)
+                        atau <span className="text-primary font-medium">klik untuk memilih</span> (.mp4, .mov, .webm, .mp3, .wav, .m4a{hasDirectKey ? "" : " — maks. 25 MB"})
                       </>
                     )}
                   </span>
@@ -585,10 +689,16 @@ export default function App() {
                 <div className="flex items-center gap-2 text-light-on-surface-muted">
                   <FileText className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
                   <span>
-                    Menggunakan{" "}
-                    <span className="font-semibold text-light-on-surface tabular-nums">
-                      {activeScriptsCount} file skrip aktif
-                    </span>
+                    {activeScriptsCount > 0 ? (
+                      <>
+                        Menggunakan{" "}
+                        <span className="font-semibold text-light-on-surface tabular-nums">
+                          {activeScriptsCount} file skrip aktif
+                        </span>
+                      </>
+                    ) : (
+                      "Belum ada skrip aktif — silakan unggah skrip panduan terlebih dahulu"
+                    )}
                   </span>
                 </div>
                 <button
