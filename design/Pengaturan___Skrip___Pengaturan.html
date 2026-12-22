@@ -1,0 +1,373 @@
+<!DOCTYPE html><html lang="id"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Pengaturan — Evaluator Roleplay BRI</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="b94bc17e8cabe0f5===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#00529C',
+        'on-primary': '#FFFFFF',
+        'primary-tint': '#EBF3FA',
+        'on-primary-tint': '#003B73',
+        'whatsapp': '#15803D',
+        'on-whatsapp': '#FFFFFF',
+        'whatsapp-tint': '#ECFDF5',
+        'on-whatsapp-tint': '#14532D',
+        'warning': '#B45309',
+        'on-warning': '#FFFFFF',
+        'warning-tint': '#FFFBEB',
+        'on-warning-tint': '#92400E',
+        'danger': '#B91C1C',
+        'on-danger': '#FFFFFF',
+        'danger-tint': '#FEF2F2',
+        'on-danger-tint': '#991B1B',
+        'light-background': '#F6F8FB',
+        'light-on-background': '#0F172A',
+        'light-surface': '#FFFFFF',
+        'light-on-surface': '#0F172A',
+        'light-surface-subtle': '#F8FAFC',
+        'light-on-surface-subtle': '#475569',
+        'light-on-surface-muted': '#475569',
+        'light-border': '#E2E8F0',
+        'light-border-strong': '#CBD5E1',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'md': '10px',
+        'lg': '12px',
+        'xl': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        '2xl': '32px',
+      },
+      fontFamily: {
+        'title': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'mono': ['"Spline Sans Mono"', 'monospace'],
+      },
+      fontSize: {
+        'title-lg': ['16px', { lineHeight: '24px', letterSpacing: '-0.15px', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '22px', letterSpacing: '-0.1px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-medium': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '14px', letterSpacing: '0.2px', fontWeight: '600' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'accordion-toggle': '200ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'accordion-toggle': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'accordion-toggle': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Spline+Sans+Mono:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-light-background text-light-on-background font-body antialiased">
+
+  <!-- Underlying Workspace Shell (Evaluator Roleplay BRI) -->
+  <div class="min-h-screen flex bg-light-background" aria-hidden="true">
+
+    <!-- Fixed Left Sidebar (260px) -->
+    <aside class="w-[260px] shrink-0 min-h-screen flex flex-col bg-light-surface border-r border-light-border">
+      <div class="px-lg pt-lg pb-md flex items-center justify-between gap-sm">
+        <div class="flex items-center gap-sm">
+          <div class="w-8 h-8 rounded-md bg-primary text-on-primary flex items-center justify-center shrink-0">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">forum</span>
+          </div>
+          <div class="flex items-center gap-xs">
+            <span class="font-title text-title-md text-light-on-surface">Evaluator Roleplay</span>
+            <span class="px-xs py-0.5 rounded-sm bg-light-surface-subtle border border-light-border font-label text-label-sm text-light-on-surface-muted">v3</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="px-lg pb-md">
+        <div class="w-full inline-flex items-center justify-center gap-sm px-md py-sm rounded-md bg-primary text-on-primary font-label text-body-medium">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">add</span>
+          <span>Evaluasi Baru</span>
+        </div>
+      </div>
+
+      <nav class="px-md pb-md border-b border-light-border flex flex-col gap-xs">
+        <div class="w-full flex items-center justify-between gap-sm px-sm py-sm rounded-md text-light-on-surface-muted">
+          <span class="flex items-center gap-sm">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">description</span>
+            <span class="font-body text-body-medium">Skrip Aktif</span>
+          </span>
+          <span class="inline-flex items-center px-sm py-0.5 rounded-full bg-primary-tint text-on-primary-tint font-label text-label-sm">4 Role</span>
+        </div>
+
+        <div class="w-full flex items-center gap-sm px-sm py-sm rounded-md bg-primary-tint text-on-primary-tint">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">settings</span>
+          <span class="font-body text-body-medium">Pengaturan</span>
+        </div>
+      </nav>
+
+      <div class="flex-1 px-md py-md flex flex-col gap-lg">
+        <div>
+          <p class="px-sm pb-xs font-label text-label-sm text-light-on-surface-muted">Hari Ini</p>
+          <ul class="flex flex-col gap-xs">
+            <li class="flex items-center gap-sm px-sm py-sm rounded-md bg-light-surface-subtle text-light-on-surface">
+              <span class="w-2 h-2 rounded-full bg-warning shrink-0"></span>
+              <span class="font-body text-body-medium truncate">Teller - Sinta (Sukorame)</span>
+            </li>
+            <li class="flex items-center gap-sm px-sm py-sm rounded-md text-light-on-surface">
+              <span class="w-2 h-2 rounded-full bg-whatsapp shrink-0"></span>
+              <span class="font-body text-body-md truncate">CS - Raka (Unit Kota)</span>
+            </li>
+            <li class="flex items-center gap-sm px-sm py-sm rounded-md text-light-on-surface">
+              <span class="w-2 h-2 rounded-full bg-whatsapp shrink-0"></span>
+              <span class="font-body text-body-md truncate">Mantri - Dewi (Mijen)</span>
+            </li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="px-lg py-md border-t border-light-border flex items-center gap-sm bg-light-surface">
+        <span class="inline-block w-2 h-2 rounded-full bg-whatsapp shrink-0"></span>
+        <span class="font-label text-label-md text-light-on-surface-muted">Penilaian Otomatis Aktif</span>
+      </div>
+    </aside>
+
+    <!-- Background Chat Area -->
+    <div class="flex-1 min-w-0 min-h-screen flex flex-col">
+      <header class="h-14 bg-light-background border-b border-light-border px-xl flex items-center justify-between gap-lg">
+        <span class="font-title text-title-lg text-light-on-surface">Teller - Sinta (Unit Sukorame)</span>
+        <div class="flex items-center gap-sm">
+          <span class="px-md py-sm rounded-md bg-light-surface border border-light-border font-label text-label-md text-light-on-surface">Cek di Gemini</span>
+          <span class="px-md py-sm rounded-md bg-whatsapp text-on-whatsapp font-label text-label-md">Salin WA</span>
+        </div>
+      </header>
+      <div class="flex-1 w-full max-w-[820px] mx-auto px-xl py-xl flex flex-col gap-xl">
+        <div class="flex justify-end">
+          <div class="bg-primary-tint text-on-primary-tint rounded-lg px-lg py-md">
+            <span class="font-body text-body-md">Tolong cek SLA &amp; salam pembuka</span>
+          </div>
+        </div>
+        <div class="bg-light-surface border border-light-border rounded-lg p-xl">
+          <div class="flex items-center justify-between pb-lg border-b border-light-border">
+            <span class="font-title text-title-lg text-light-on-surface">Sinta • Teller • Unit Sukorame</span>
+            <span class="px-md py-xs rounded-full bg-warning-tint text-on-warning-tint font-label text-label-sm">Perlu Perbaikan</span>
+          </div>
+          <div class="pt-lg">
+            <p class="font-body text-body-md text-light-on-surface-muted">Salam pembuka dan layanan tarik tunai sudah sesuai standar BRI...</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Softly Dimmed Backdrop + Centered Modal (680px) -->
+  <div role="dialog" aria-modal="true" aria-labelledby="modal-title" class="fixed inset-0 z-40 bg-light-on-background/35 backdrop-blur-[2px] flex items-center justify-center p-xl">
+    <section class="w-full max-w-[680px] bg-light-surface border border-light-border rounded-xl shadow-[0_20px_50px_rgba(15,23,42,0.18)] overflow-hidden flex flex-col">
+
+      <!-- Modal Header -->
+      <header class="px-xl pt-xl pb-md flex items-center justify-between gap-md">
+        <h1 id="modal-title" data-design-text-token="title-lg" class="font-title text-title-lg text-light-on-surface">
+          Skrip &amp; Pengaturan
+        </h1>
+        <!-- COMPONENT: button-icon -->
+        <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Tutup jendela" class="inline-flex items-center justify-center w-8 h-8 rounded-md text-light-on-surface-muted hover:bg-light-surface-subtle hover:text-light-on-surface transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">close</span>
+        </button>
+      </header>
+
+      <!-- 2-Tab Segmented Bar (Tab 2 Active: Pengaturan) -->
+      <div class="px-xl pb-lg border-b border-light-border">
+        <div role="tablist" aria-label="Menu skrip dan pengaturan" class="inline-flex p-xs rounded-md bg-light-background border border-light-border gap-xs">
+          <button id="tab-skrip" role="tab" type="button" aria-selected="false" class="px-lg py-xs rounded-sm text-light-on-surface-muted hover:text-light-on-surface font-label text-body-medium transition-colors duration-state-change">
+            <span data-design-text-token="body-medium">Skrip Aktif</span>
+          </button>
+
+          <button id="tab-pengaturan" role="tab" type="button" aria-selected="true" class="px-lg py-xs rounded-sm bg-light-surface text-primary font-label text-body-medium shadow-[0_1px_2px_rgba(15,23,42,0.06)] transition-colors duration-state-change">
+            <span data-design-text-token="body-medium">Pengaturan</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Active Tab Content: Pengaturan -->
+      <div class="px-xl py-lg flex flex-col gap-xl">
+
+        <!-- 1. Section: Kunci Gemini -->
+        <div class="flex flex-col gap-sm">
+          <div class="flex items-center justify-between gap-md">
+            <label for="gemini-key" data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">
+              Kunci Gemini
+            </label>
+            <!-- COMPONENT: badge-success -->
+            <span data-component-id="badge-success" data-component-type="badge" data-component-variant="success" role="status" class="inline-flex items-center gap-xs px-sm py-0.5 rounded-full bg-whatsapp-tint text-on-whatsapp-tint font-label text-label-sm">
+              <span class="w-1.5 h-1.5 rounded-full bg-whatsapp" aria-hidden="true"></span>
+              <span data-design-text-token="label-sm">Tersambung</span>
+            </span>
+          </div>
+
+          <div class="flex items-center gap-sm">
+            <div class="relative flex-1">
+              <input id="gemini-key" type="password" value="AIzaSyBRI9281726354EvaluatorRoleplay" class="w-full pr-10 pl-md py-sm rounded-md bg-light-surface border border-light-border font-mono text-mono-sm text-light-on-surface focus:border-primary focus:ring-1 focus:ring-primary">
+              <button type="button" aria-label="Tampilkan atau sembunyikan kunci" onclick="toggleKeyVisibility(this)" class="absolute inset-y-0 right-0 px-md flex items-center text-light-on-surface-muted hover:text-light-on-surface">
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">visibility</span>
+              </button>
+            </div>
+            <!-- COMPONENT: button-secondary -->
+            <button data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="px-lg py-sm rounded-md bg-light-surface text-light-on-surface border border-light-border font-label text-body-medium hover:bg-light-surface-subtle transition-colors duration-state-change shrink-0">
+              <span data-design-text-token="body-medium">Simpan</span>
+            </button>
+          </div>
+
+          <div class="flex items-center justify-between gap-md">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface-muted">
+              Kunci hanya disimpan di browser komputer ini.
+            </span>
+            <a href="#cara-buat-kunci" class="inline-flex items-center gap-xs font-label text-label-md text-primary hover:underline shrink-0">
+              <span data-design-text-token="label-md">Cara buat kunci gratis</span>
+              <span class="material-symbols-outlined text-[14px]" aria-hidden="true">north_east</span>
+            </a>
+          </div>
+        </div>
+
+        <!-- 2. Section: Penilaian Otomatis (Read-only Info Box) -->
+        <div class="bg-light-surface-subtle border border-light-border rounded-lg p-lg flex items-start gap-md">
+          <div class="w-8 h-8 rounded-md bg-primary-tint text-primary flex items-center justify-center shrink-0">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">auto_awesome</span>
+          </div>
+          <div class="flex flex-col gap-xs">
+            <h2 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">
+              Penilaian Otomatis Aktif
+            </h2>
+            <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-muted text-pretty">
+              Sistem otomatis memilih jalur terbaik dan tercepat setiap kali video dinilai, tanpa perlu atur manual.
+            </p>
+          </div>
+        </div>
+
+        <!-- 3. Section: Preferensi Evaluasi -->
+        <div class="flex flex-col gap-sm">
+          <h2 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">
+            Preferensi Evaluasi
+          </h2>
+
+          <div class="bg-light-surface border border-light-border rounded-lg divide-y divide-light-border overflow-hidden">
+            <!-- Row 1: Mode Cepat (OFF) -->
+            <div class="p-lg flex items-center justify-between gap-lg">
+              <div class="flex flex-col gap-xs">
+                <span data-design-text-token="body-medium" class="font-body text-body-medium text-light-on-surface">
+                  Mode Cepat (Hanya Suara &amp; Skrip)
+                </span>
+                <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface-muted">
+                  Lebih cepat saat antrean banyak atau jaringan kurang stabil. Penilaian visual dilewati.
+                </span>
+              </div>
+              <button type="button" role="switch" aria-checked="false" aria-label="Mode Cepat (Hanya Suara &amp; Skrip)" onclick="toggleSwitch(this)" class="relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full bg-light-border-strong p-0.5 transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+                <span class="pointer-events-none inline-block h-5 w-5 translate-x-0 rounded-full bg-light-surface shadow-sm transition-transform duration-state-change"></span>
+              </button>
+            </div>
+
+            <!-- Row 2: Jaga Layar Tetap Menyala (ON) -->
+            <div class="p-lg flex items-center justify-between gap-lg">
+              <div class="flex flex-col gap-xs">
+                <span data-design-text-token="body-medium" class="font-body text-body-medium text-light-on-surface">
+                  Jaga Layar Tetap Menyala
+                </span>
+                <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface-muted">
+                  Mencegah layar laptop mati otomatis selama video sedang dinilai.
+                </span>
+              </div>
+              <button type="button" role="switch" aria-checked="true" aria-label="Jaga Layar Tetap Menyala" onclick="toggleSwitch(this)" class="relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full bg-primary p-0.5 transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+                <span class="pointer-events-none inline-block h-5 w-5 translate-x-5 rounded-full bg-light-surface shadow-sm transition-transform duration-state-change"></span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 4. Subtle Danger / Reset Row -->
+        <div class="pt-xs flex items-center justify-between gap-md">
+          <span data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-muted">
+            Bersihkan Riwayat Chat
+          </span>
+          <button type="button" class="px-md py-xs rounded-md bg-light-surface text-danger border border-light-border font-label text-label-md hover:bg-danger-tint hover:border-danger transition-colors duration-state-change">
+            <span data-design-text-token="label-md">Hapus Riwayat</span>
+          </button>
+        </div>
+
+      </div>
+
+      <!-- Compact Modal Footer -->
+      <footer class="px-xl py-md bg-light-surface-subtle border-t border-light-border flex items-center justify-between gap-md">
+        <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface-muted">
+          Pengaturan tersimpan otomatis di browser ini.
+        </span>
+        <!-- COMPONENT: button-primary -->
+        <button data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="inline-flex items-center justify-center px-xl py-sm rounded-md bg-primary text-on-primary font-label text-body-medium transition-colors duration-state-change hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+          <span data-design-text-token="body-medium">Selesai</span>
+        </button>
+      </footer>
+
+    </section>
+  </div>
+
+  <script>
+    function toggleKeyVisibility(btn) {
+      const input = document.getElementById('gemini-key');
+      const icon = btn.querySelector('.material-symbols-outlined');
+      if (!input || !icon) return;
+      const isPassword = input.type === 'password';
+      input.type = isPassword ? 'text' : 'password';
+      icon.textContent = isPassword ? 'visibility_off' : 'visibility';
+    }
+
+    function toggleSwitch(btn) {
+      const checked = btn.getAttribute('aria-checked') === 'true';
+      const next = !checked;
+      btn.setAttribute('aria-checked', String(next));
+      btn.classList.toggle('bg-primary', next);
+      btn.classList.toggle('bg-light-border-strong', !next);
+      const knob = btn.querySelector('span');
+      if (knob) {
+        knob.classList.toggle('translate-x-5', next);
+        knob.classList.toggle('translate-x-0', !next);
+      }
+    }
+  </script>
+
+
+
+</body></html>

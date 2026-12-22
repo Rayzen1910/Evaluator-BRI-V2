@@ -1,0 +1,6 @@
+{
+  "name": "Evaluator Roleplay BRI",
+  "description": "Evaluasi video dan audio roleplay layanan BRI secara otomatis berdasarkan panduan skrip aktif, SLA, checklist, dan format ringkasan WhatsApp.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

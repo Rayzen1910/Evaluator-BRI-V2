@@ -1,0 +1,631 @@
+import React, { useRef, useState } from "react";
+import {
+  ArrowLeft,
+  CloudUpload,
+  Eye,
+  FileText,
+  Loader2,
+  RefreshCw,
+  Sparkles,
+  Trash2,
+  X,
+} from "lucide-react";
+import { AppSettings, HealthStatus, ScriptFile } from "../types";
+
+interface ScriptsAndSettingsModalProps {
+  open: boolean;
+  activeTab: "skrip" | "pengaturan";
+  scripts: ScriptFile[];
+  settings: AppSettings;
+  health: HealthStatus;
+  checkingHealth: boolean;
+  onTabChange: (tab: "skrip" | "pengaturan") => void;
+  onClose: () => void;
+  onAddScripts: (newScripts: ScriptFile[]) => void;
+  onToggleScriptActive: (id: string) => void;
+  onDeleteScript: (id: string) => void;
+  onClearAllScripts: () => void;
+  onUpdateSettings: (patch: Partial<AppSettings>) => void;
+  onClearHistory: () => void;
+  onCheckHealth: () => void;
+}
+
+export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = ({
+  open,
+  activeTab,
+  scripts,
+  settings,
+  health,
+  checkingHealth,
+  onTabChange,
+  onClose,
+  onAddScripts,
+  onToggleScriptActive,
+  onDeleteScript,
+  onClearAllScripts,
+  onUpdateSettings,
+  onClearHistory,
+  onCheckHealth,
+}) => {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [previewScript, setPreviewScript] = useState<ScriptFile | null>(null);
+  const [confirmClearScripts, setConfirmClearScripts] = useState(false);
+  const [confirmClearHistory, setConfirmClearHistory] = useState(false);
+
+  if (!open) return null;
+
+  const processFiles = async (fileList: FileList | File[]) => {
+    const files = Array.from(fileList);
+    if (files.length === 0) return;
+
+    setUploadError(null);
+    setUploading(true);
+
+    const added: ScriptFile[] = [];
+    const errors: string[] = [];
+
+    for (const file of files) {
+      const formData = new FormData();
+      formData.append("file", file);
+
+      try {
+        const res = await fetch("/api/scripts/extract", {
+          method: "POST",
+          body: formData,
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          errors.push(`${file.name}: ${data?.error || "Gagal membaca file."}`);
+          continue;
+        }
+        added.push({
+          id: `script-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          name: data.name || file.name,
+          sizeLabel: data.sizeLabel || `${Math.max(1, Math.round(file.size / 1024))} KB`,
+          active: true,
+          content: data.content || "",
+          uploadedAt: Date.now(),
+        });
+      } catch {
+        errors.push(`${file.name}: Gagal terhubung ke server.`);
+      }
+    }
+
+    if (added.length > 0) {
+      onAddScripts(added);
+    }
+    if (errors.length > 0) {
+      setUploadError(errors.join(" "));
+    }
+    setUploading(false);
+  };
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setDragging(false);
+    if (e.dataTransfer.files?.length) {
+      void processFiles(e.dataTransfer.files);
+    }
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="modal-title"
+      className="fixed inset-0 z-50 bg-light-on-background/35 backdrop-blur-[2px] flex items-center justify-center p-4 sm:p-6"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          setPreviewScript(null);
+          onClose();
+        }
+      }}
+    >
+      <section className="w-full max-w-[680px] max-h-[90vh] bg-light-surface border border-light-border rounded-[16px] shadow-[0_20px_50px_rgba(15,23,42,0.18)] overflow-hidden flex flex-col">
+        {/* Modal Header */}
+        <header className="px-6 pt-6 pb-3 flex items-center justify-between gap-3 shrink-0">
+          <h1
+            id="modal-title"
+            className="font-title text-[16px] leading-[24px] font-semibold tracking-[-0.15px] text-light-on-surface"
+          >
+            Skrip &amp; Pengaturan
+          </h1>
+          <button
+            type="button"
+            onClick={() => {
+              setPreviewScript(null);
+              onClose();
+            }}
+            aria-label="Tutup jendela"
+            className="inline-flex items-center justify-center w-8 h-8 rounded-[10px] text-light-on-surface-muted hover:bg-light-surface-subtle hover:text-light-on-surface transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </header>
+
+        {/* 2-Tab Segmented Bar */}
+        <div className="px-6 pb-4 border-b border-light-border shrink-0">
+          <div
+            role="tablist"
+            aria-label="Menu skrip dan pengaturan"
+            className="inline-flex p-1 rounded-[10px] bg-light-background border border-light-border gap-1"
+          >
+            <button
+              role="tab"
+              type="button"
+              aria-selected={activeTab === "skrip"}
+              onClick={() => {
+                setPreviewScript(null);
+                onTabChange("skrip");
+              }}
+              className={`px-4 py-1.5 rounded-[6px] text-[14px] leading-[20px] font-medium transition-colors duration-150 whitespace-nowrap ${
+                activeTab === "skrip"
+                  ? "bg-light-surface text-primary shadow-[0_1px_2px_rgba(15,23,42,0.06)]"
+                  : "text-light-on-surface-muted hover:text-light-on-surface"
+              }`}
+            >
+              Skrip Aktif
+            </button>
+
+            <button
+              role="tab"
+              type="button"
+              aria-selected={activeTab === "pengaturan"}
+              onClick={() => {
+                setPreviewScript(null);
+                onTabChange("pengaturan");
+              }}
+              className={`px-4 py-1.5 rounded-[6px] text-[14px] leading-[20px] font-medium transition-colors duration-150 whitespace-nowrap ${
+                activeTab === "pengaturan"
+                  ? "bg-light-surface text-primary shadow-[0_1px_2px_rgba(15,23,42,0.06)]"
+                  : "text-light-on-surface-muted hover:text-light-on-surface"
+              }`}
+            >
+              Pengaturan
+            </button>
+          </div>
+        </div>
+
+        {/* Scrollable Content */}
+        <div className="flex-1 overflow-y-auto px-6 py-4">
+          {activeTab === "skrip" ? (
+            previewScript ? (
+              <div className="flex flex-col gap-3">
+                <div className="flex items-center justify-between gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setPreviewScript(null)}
+                    className="inline-flex items-center gap-1.5 text-[13px] font-medium text-primary hover:underline"
+                  >
+                    <ArrowLeft className="w-4 h-4" />
+                    <span>Kembali ke daftar file</span>
+                  </button>
+                  <span className="text-[12px] text-light-on-surface-muted tabular-nums">
+                    {previewScript.sizeLabel}
+                  </span>
+                </div>
+                <div className="bg-light-surface-subtle border border-light-border rounded-[12px] p-4">
+                  <h2 className="font-title text-[15px] font-semibold text-light-on-surface mb-2 break-words">
+                    {previewScript.name}
+                  </h2>
+                  <pre className="whitespace-pre-wrap break-words font-body text-[13px] leading-[21px] text-light-on-surface-muted max-h-[360px] overflow-y-auto">
+                    {previewScript.content}
+                  </pre>
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-col gap-4">
+                <p className="text-[14px] leading-[22px] text-light-on-surface-muted text-pretty">
+                  Masukkan semua panduan atau skrip roleplay sekaligus di sini. Sistem akan
+                  otomatis membaca dan menyesuaikannya dengan isi video.
+                </p>
+
+                {/* Single Unified Drag-and-Drop Zone */}
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  accept=".pdf,.docx,.txt,.md"
+                  className="hidden"
+                  onChange={(e) => {
+                    if (e.target.files?.length) {
+                      void processFiles(e.target.files);
+                      e.target.value = "";
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  disabled={uploading}
+                  onClick={() => fileInputRef.current?.click()}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setDragging(true);
+                  }}
+                  onDragLeave={() => setDragging(false)}
+                  onDrop={handleDrop}
+                  className={`w-full min-h-[150px] rounded-[12px] border-[1.5px] border-dashed px-6 py-4 flex flex-col items-center justify-center gap-2 text-center transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                    dragging
+                      ? "bg-primary-tint border-primary"
+                      : "bg-light-surface-subtle border-light-border-strong hover:bg-primary-tint hover:border-primary"
+                  } ${uploading ? "opacity-75 cursor-wait" : ""}`}
+                >
+                  <span className="w-10 h-10 rounded-full bg-primary-tint text-primary flex items-center justify-center">
+                    {uploading ? (
+                      <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <CloudUpload className="w-5 h-5" aria-hidden="true" />
+                    )}
+                  </span>
+                  <div className="flex flex-col gap-0.5">
+                    <span className="font-title text-[15px] leading-[22px] font-semibold text-light-on-surface">
+                      {uploading
+                        ? "Membaca isi file skrip..."
+                        : "Tarik & letakkan file skrip ke sini"}
+                    </span>
+                    <span className="text-[14px] leading-[22px] text-light-on-surface-muted">
+                      atau <span className="text-primary font-medium">klik untuk memilih</span> dari komputer
+                    </span>
+                    <span className="text-[12px] leading-[16px] font-medium text-light-on-surface-muted">
+                      Mendukung .pdf, .docx, atau .txt — bisa unggah banyak file sekaligus
+                    </span>
+                  </div>
+                </button>
+
+                {uploadError && (
+                  <div
+                    role="alert"
+                    className="px-3 py-2 rounded-[10px] bg-danger-tint border border-danger/20 text-on-danger-tint text-[13px] leading-[18px]"
+                  >
+                    {uploadError}
+                  </div>
+                )}
+
+                {/* Active Files Section */}
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between gap-3">
+                    <h2 className="font-title text-[15px] leading-[22px] font-semibold text-light-on-surface tabular-nums">
+                      File Aktif ({scripts.filter((s) => s.active).length})
+                    </h2>
+                    {scripts.length > 0 && (
+                      <div className="flex items-center gap-2">
+                        {confirmClearScripts ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmClearScripts(false)}
+                              className="text-[12px] font-medium text-light-on-surface-muted hover:text-light-on-surface"
+                            >
+                              Batal
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onClearAllScripts();
+                                setConfirmClearScripts(false);
+                              }}
+                              className="text-[12px] font-semibold text-danger hover:underline"
+                            >
+                              Yakin Hapus?
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmClearScripts(true)}
+                            className="text-[12px] leading-[16px] font-medium text-light-on-surface-muted hover:text-danger transition-colors"
+                          >
+                            Hapus Semua
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {scripts.length === 0 ? (
+                    <div className="border border-light-border rounded-[12px] bg-light-surface-subtle px-4 py-6 text-center text-[13px] text-light-on-surface-muted">
+                      Belum ada file skrip. Unggah panduan roleplay BRI untuk evaluasi lebih akurat.
+                    </div>
+                  ) : (
+                    <ul className="border border-light-border rounded-[12px] divide-y divide-light-border bg-light-surface overflow-hidden">
+                      {scripts.map((file) => (
+                        <li
+                          key={file.id}
+                          className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-light-surface-subtle transition-colors duration-150"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <FileText
+                              className={`w-[18px] h-[18px] shrink-0 ${
+                                file.active ? "text-primary" : "text-light-on-surface-muted"
+                              }`}
+                              aria-hidden="true"
+                            />
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span
+                                className={`text-[14px] leading-[20px] font-medium truncate ${
+                                  file.active
+                                    ? "text-light-on-surface"
+                                    : "text-light-on-surface-muted line-through"
+                                }`}
+                              >
+                                {file.name}
+                              </span>
+                              <span className="text-[12px] leading-[16px] font-medium text-light-on-surface-muted shrink-0 tabular-nums">
+                                {file.sizeLabel}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-3 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => onToggleScriptActive(file.id)}
+                              title={file.active ? "Klik untuk nonaktifkan" : "Klik untuk aktifkan"}
+                              className={`inline-flex items-center gap-1.5 text-[12px] leading-[16px] font-medium transition-colors whitespace-nowrap ${
+                                file.active
+                                  ? "text-on-whatsapp-tint"
+                                  : "text-light-on-surface-muted"
+                              }`}
+                            >
+                              <span
+                                className={`w-2 h-2 rounded-full ${
+                                  file.active ? "bg-whatsapp" : "bg-light-border-strong"
+                                }`}
+                                aria-hidden="true"
+                              />
+                              <span>{file.active ? "Aktif" : "Nonaktif"}</span>
+                            </button>
+
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => setPreviewScript(file)}
+                                aria-label={`Lihat ${file.name}`}
+                                title="Lihat"
+                                className="inline-flex items-center justify-center w-8 h-8 rounded-[10px] text-light-on-surface-muted hover:bg-light-background hover:text-light-on-surface transition-colors"
+                              >
+                                <Eye className="w-[18px] h-[18px]" aria-hidden="true" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onDeleteScript(file.id)}
+                                aria-label={`Hapus ${file.name}`}
+                                title="Hapus"
+                                className="inline-flex items-center justify-center w-8 h-8 rounded-[10px] text-light-on-surface-muted hover:bg-danger-tint hover:text-danger transition-colors"
+                              >
+                                <Trash2 className="w-[18px] h-[18px]" aria-hidden="true" />
+                              </button>
+                            </div>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+            )
+          ) : (
+            <div className="flex flex-col gap-5">
+              {/* 1. Section: Status Layanan Gemini (server-managed, no API key input UI) */}
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="font-title text-[15px] leading-[22px] font-semibold text-light-on-surface">
+                    Layanan Evaluasi Gemini
+                  </span>
+                  <span
+                    role="status"
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[12px] leading-[14px] font-semibold ${
+                      health.geminiConfigured
+                        ? "bg-whatsapp-tint text-on-whatsapp-tint"
+                        : "bg-warning-tint text-on-warning-tint"
+                    }`}
+                  >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        health.geminiConfigured ? "bg-whatsapp" : "bg-warning"
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <span>
+                      {health.geminiConfigured ? "Tersambung" : "Belum Terkonfigurasi"}
+                    </span>
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-[12px] bg-light-surface border border-light-border">
+                  <div className="min-w-0">
+                    <p className="text-[13px] leading-[19px] text-light-on-surface">
+                      Koneksi dikelola otomatis melalui server aplikasi.
+                    </p>
+                    <p className="text-[12px] leading-[16px] text-light-on-surface-muted">
+                      Model aktif: <span className="font-mono">{health.model || "gemini-helium"}</span>
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={checkingHealth}
+                    onClick={onCheckHealth}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] bg-light-surface text-light-on-surface border border-light-border text-[13px] font-medium hover:bg-light-surface-subtle transition-colors shrink-0 whitespace-nowrap disabled:opacity-60"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${checkingHealth ? "animate-spin" : ""}`}
+                      aria-hidden="true"
+                    />
+                    <span>Cek Koneksi</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* 2. Section: Penilaian Otomatis (Read-only Info Box) */}
+              <div className="bg-light-surface-subtle border border-light-border rounded-[12px] p-4 flex items-start gap-3">
+                <div className="w-8 h-8 rounded-[10px] bg-primary-tint text-primary flex items-center justify-center shrink-0">
+                  <Sparkles className="w-[18px] h-[18px]" aria-hidden="true" />
+                </div>
+                <div className="flex flex-col gap-0.5">
+                  <h2 className="font-title text-[15px] leading-[22px] font-semibold text-light-on-surface">
+                    Penilaian Otomatis Aktif
+                  </h2>
+                  <p className="text-[14px] leading-[22px] text-light-on-surface-muted text-pretty">
+                    Sistem otomatis memilih jalur terbaik dan tercepat setiap kali video dinilai,
+                    tanpa perlu atur manual.
+                  </p>
+                </div>
+              </div>
+
+              {/* 3. Section: Preferensi Evaluasi */}
+              <div className="flex flex-col gap-2">
+                <h2 className="font-title text-[15px] leading-[22px] font-semibold text-light-on-surface">
+                  Preferensi Evaluasi
+                </h2>
+
+                <div className="bg-light-surface border border-light-border rounded-[12px] divide-y divide-light-border overflow-hidden">
+                  {/* Row 1: Mode Cepat (Hanya Suara & Skrip) */}
+                  <div className="p-4 flex items-center justify-between gap-4">
+                    <div className="flex flex-col gap-0.5">
+                      <span className="text-[14px] leading-[20px] font-medium text-light-on-surface">
+                        Mode Cepat (Hanya Suara &amp; Skrip)
+                      </span>
+                      <span className="text-[12px] leading-[16px] font-medium text-light-on-surface-muted">
+                        Lebih cepat saat antrean banyak atau jaringan kurang stabil. Penilaian visual dilewati.
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={settings.fastModeAudioOnly}
+                      aria-label="Mode Cepat (Hanya Suara & Skrip)"
+                      onClick={() =>
+                        onUpdateSettings({ fastModeAudioOnly: !settings.fastModeAudioOnly })
+                      }
+                      className={`relative inline-flex h-6 w-11 shrink-0 rounded-full p-0.5 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                        settings.fastModeAudioOnly ? "bg-primary" : "bg-light-border-strong"
+                      }`}
+                    >
+                      <span
+                        className={`pointer-events-none inline-block h-5 w-5 rounded-full bg-light-surface shadow-sm transition-transform duration-150 ${
+                          settings.fastModeAudioOnly ? "translate-x-5" : "translate-x-0"
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  {/* Row 2: Jaga Layar Tetap Menyala */}
+                  <div className="p-4 flex items-center justify-between gap-4">
+                    <div className="flex flex-col gap-0.5">
+                      <span className="text-[14px] leading-[20px] font-medium text-light-on-surface">
+                        Jaga Layar Tetap Menyala
+                      </span>
+                      <span className="text-[12px] leading-[16px] font-medium text-light-on-surface-muted">
+                        Mencegah layar laptop mati otomatis selama video sedang dinilai.
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={settings.keepScreenAwake}
+                      aria-label="Jaga Layar Tetap Menyala"
+                      onClick={() =>
+                        onUpdateSettings({ keepScreenAwake: !settings.keepScreenAwake })
+                      }
+                      className={`relative inline-flex h-6 w-11 shrink-0 rounded-full p-0.5 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                        settings.keepScreenAwake ? "bg-primary" : "bg-light-border-strong"
+                      }`}
+                    >
+                      <span
+                        className={`pointer-events-none inline-block h-5 w-5 rounded-full bg-light-surface shadow-sm transition-transform duration-150 ${
+                          settings.keepScreenAwake ? "translate-x-5" : "translate-x-0"
+                        }`}
+                      />
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* 4. Format Ringkasan WA */}
+              <div className="flex flex-col gap-3">
+                <label className="flex items-center justify-between gap-3 p-3 rounded-[12px] bg-light-surface-subtle border border-light-border cursor-pointer">
+                  <span className="flex flex-col gap-0.5">
+                    <span className="text-[14px] leading-[20px] font-medium text-light-on-surface">
+                      Sertakan catatan waktu di pesan WhatsApp
+                    </span>
+                    <span className="text-[12px] leading-[16px] font-medium text-light-on-surface-muted">
+                      Menampilkan menit temuan agar staf mudah mengecek ulang video.
+                    </span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={settings.includeTimestampsInWa}
+                    onChange={(e) =>
+                      onUpdateSettings({ includeTimestampsInWa: e.target.checked })
+                    }
+                    className="w-4 h-4 rounded-[4px] accent-primary shrink-0"
+                  />
+                </label>
+              </div>
+
+              {/* 5. Subtle Danger / Reset Row */}
+              <div className="pt-1 flex items-center justify-between gap-3">
+                <span className="text-[14px] leading-[22px] text-light-on-surface-muted">
+                  Bersihkan Riwayat Chat
+                </span>
+                <div className="flex items-center gap-2">
+                  {confirmClearHistory ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmClearHistory(false)}
+                        className="px-3 py-1.5 rounded-[10px] bg-light-surface text-light-on-surface-muted border border-light-border text-[12px] font-medium hover:bg-light-surface-subtle"
+                      >
+                        Batal
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClearHistory();
+                          setConfirmClearHistory(false);
+                        }}
+                        className="px-3 py-1.5 rounded-[10px] bg-danger text-on-danger text-[12px] font-medium hover:opacity-95"
+                      >
+                        Yakin Hapus
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearHistory(true)}
+                      className="px-3 py-1.5 rounded-[10px] bg-light-surface text-danger border border-light-border text-[12px] leading-[16px] font-medium hover:bg-danger-tint hover:border-danger transition-colors"
+                    >
+                      Hapus Riwayat
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Compact Modal Footer */}
+        <footer className="px-6 py-3 bg-light-surface-subtle border-t border-light-border flex items-center justify-between gap-3 shrink-0">
+          <span className="text-[12px] leading-[16px] font-medium text-light-on-surface-muted">
+            {activeTab === "skrip"
+              ? "Semua file tersimpan otomatis di browser ini."
+              : "Pengaturan tersimpan otomatis di browser ini."}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setPreviewScript(null);
+              onClose();
+            }}
+            className="inline-flex items-center justify-center px-6 py-2 rounded-[10px] bg-primary text-on-primary text-[14px] leading-[20px] font-medium transition-colors duration-150 hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary whitespace-nowrap shrink-0"
+          >
+            Selesai
+          </button>
+        </footer>
+      </section>
+    </div>
+  );
+};
