@@ -39,7 +39,11 @@ import { EvaluationCard } from "./components/EvaluationCard";
 import { RichTextWithTimestamps } from "./components/RichTextWithTimestamps";
 import { ScriptsAndSettingsModal } from "./components/ScriptsAndSettingsModal";
 import { GeminiCheckModal } from "./components/GeminiCheckModal";
-import { evaluateRoleplayDirect, followUpDirect } from "./services/geminiClient";
+import {
+  evaluateRoleplayDirect,
+  followUpDirect,
+  followUpWithOpenRouter,
+} from "./services/geminiClient";
 import {
   loadStoredScripts,
   loadStoredSessions,
@@ -340,15 +344,16 @@ export default function App() {
           .filter((s) => s.active)
           .map((s) => ({ name: s.name, content: s.content }));
         let answer: string;
-        if (hasDirectKey) {
-          answer = await followUpDirect({
-            apiKey: settings.geminiApiKey,
-            evaluation: activeSession.evaluation,
-            question: trimmed,
-            activeScripts: activeScriptList,
-            onStatus: setSubmitLabel,
-          });
-        } else {
+        const answerWithGemini = async (): Promise<string> => {
+          if (hasDirectKey) {
+            return followUpDirect({
+              apiKey: settings.geminiApiKey,
+              evaluation: activeSession.evaluation,
+              question: trimmed,
+              activeScripts: activeScriptList,
+              onStatus: setSubmitLabel,
+            });
+          }
           const res = await fetch("/api/followup", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -362,7 +367,30 @@ export default function App() {
           if (!res.ok) {
             throw new Error(data?.error || "Maaf, jawaban belum berhasil didapatkan. Silakan coba lagi.");
           }
-          answer = data.answer;
+          return data.answer as string;
+        };
+
+        if (settings.openRouterApiKey?.trim()) {
+          try {
+            answer = await followUpWithOpenRouter({
+              apiKey: settings.openRouterApiKey,
+              session: activeSession,
+              scripts: activeScriptList,
+              question: trimmed,
+            });
+          } catch {
+            answer = hasDirectKey
+              ? await followUpDirect({
+                  apiKey: settings.geminiApiKey,
+                  evaluation: activeSession.evaluation,
+                  question: trimmed,
+                  activeScripts: activeScriptList,
+                  onStatus: setSubmitLabel,
+                })
+              : await answerWithGemini();
+          }
+        } else {
+          answer = await answerWithGemini();
         }
 
         setSessions((prev) =>

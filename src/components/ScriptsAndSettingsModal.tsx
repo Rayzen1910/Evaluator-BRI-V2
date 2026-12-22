@@ -60,12 +60,15 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
   const [confirmClearHistory, setConfirmClearHistory] = useState(false);
   const [geminiDraft, setGeminiDraft] = useState("");
   const [showGeminiKey, setShowGeminiKey] = useState(false);
+  const [openRouterDraft, setOpenRouterDraft] = useState("");
+  const [showOpenRouterKey, setShowOpenRouterKey] = useState(false);
 
   useEffect(() => {
     if (open) {
       setGeminiDraft(settings.geminiApiKey ?? "");
+      setOpenRouterDraft(settings.openRouterApiKey ?? "");
     }
-  }, [open, settings.geminiApiKey]);
+  }, [open, settings.geminiApiKey, settings.openRouterApiKey]);
 
   if (!open) return null;
 
@@ -524,6 +527,90 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                     className="text-primary font-medium hover:underline"
                   >
                     Cara buat kunci gratis
+                  </a>
+                </p>
+              </div>
+
+              {/* 1b. Section: Kunci OpenRouter opsional untuk tanya-jawab cepat */}
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-3">
+                  <label
+                    htmlFor="openrouter-api-key"
+                    className="font-title text-[15px] leading-[22px] font-semibold text-light-on-surface"
+                  >
+                    Kunci OpenRouter (Opsional — untuk Chat)
+                  </label>
+                  <span
+                    role="status"
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[12px] leading-[14px] font-semibold ${
+                      settings.openRouterApiKey?.trim()
+                        ? "bg-whatsapp-tint text-on-whatsapp-tint"
+                        : "bg-light-surface-subtle text-light-on-surface-muted"
+                    }`}
+                  >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        settings.openRouterApiKey?.trim() ? "bg-whatsapp" : "bg-light-border-strong"
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <span>{settings.openRouterApiKey?.trim() ? "Aktif" : "Opsional"}</span>
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1 min-w-0">
+                    <input
+                      id="openrouter-api-key"
+                      type={showOpenRouterKey ? "text" : "password"}
+                      value={openRouterDraft}
+                      onChange={(e) => setOpenRouterDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          onUpdateSettings({ openRouterApiKey: openRouterDraft.trim() });
+                        }
+                      }}
+                      placeholder="Tempel kunci di sini"
+                      autoComplete="off"
+                      spellCheck={false}
+                      className="w-full px-3.5 py-2 pr-10 rounded-[10px] bg-light-surface border border-light-border text-[14px] leading-[20px] text-light-on-surface placeholder:text-light-on-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowOpenRouterKey((v) => !v)}
+                      aria-label={showOpenRouterKey ? "Sembunyikan kunci" : "Tampilkan kunci"}
+                      aria-pressed={showOpenRouterKey}
+                      title={showOpenRouterKey ? "Sembunyikan kunci" : "Tampilkan kunci"}
+                      className="absolute right-1 top-1/2 -translate-y-1/2 inline-flex items-center justify-center w-8 h-8 rounded-[8px] text-light-on-surface-muted hover:bg-light-surface-subtle hover:text-light-on-surface transition-colors"
+                    >
+                      {showOpenRouterKey ? (
+                        <EyeOff className="w-[18px] h-[18px]" aria-hidden="true" />
+                      ) : (
+                        <Eye className="w-[18px] h-[18px]" aria-hidden="true" />
+                      )}
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onUpdateSettings({ openRouterApiKey: openRouterDraft.trim() })}
+                    className="px-4 py-2 rounded-[10px] bg-primary text-on-primary text-[14px] leading-[20px] font-medium hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary shrink-0"
+                  >
+                    Simpan
+                  </button>
+                </div>
+
+                <p className="text-[12px] leading-[16px] text-light-on-surface-muted">
+                  Dipakai untuk tanya-jawab cepat. Jika kosong, chat otomatis memakai Gemini.
+                </p>
+                <p className="text-[12px] leading-[16px]">
+                  <a
+                    href="https://openrouter.ai/keys"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-primary font-medium hover:underline"
+                  >
+                    Buat kunci gratis
                   </a>
                 </p>
               </div>
