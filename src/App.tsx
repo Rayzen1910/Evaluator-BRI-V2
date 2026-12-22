@@ -8,6 +8,7 @@ import {
   ExternalLink,
   FileText,
   Loader2,
+  Lock,
   Menu,
   Plus,
   Video,
@@ -60,7 +61,13 @@ const STORAGE_KEYS = {
   settings: "bri_roleplay_settings_v4",
 };
 
-const ROLE_OPTIONS: RoleOption[] = ["Otomatis", "Teller", "CS", "Mantri", "Satpam"];
+const LOCKED_MODEL_OPTIONS = [
+  "Gemini 3.6 Flash",
+  "Gemini 3.8 Flash",
+  "Gemini 4 Hydrogen",
+  "Gemini Helium",
+  "NVIDIA Nemotron 3.5",
+] as const;
 
 function loadFromStorage<T>(key: string, fallback: T): T {
   try {
@@ -131,8 +138,9 @@ export default function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const [composerText, setComposerText] = useState("");
-  const [selectedRole, setSelectedRole] = useState<RoleOption>("Otomatis");
+  const [selectedRole] = useState<RoleOption>("Otomatis");
   const [roleDropdownOpen, setRoleDropdownOpen] = useState(false);
+  const [prankModelName, setPrankModelName] = useState<string | null>(null);
   const [attachedFile, setAttachedFile] = useState<File | null>(null);
   const [attachedDuration, setAttachedDuration] = useState<string | undefined>(undefined);
   const [draggingMedia, setDraggingMedia] = useState(false);
@@ -937,42 +945,73 @@ export default function App() {
 
               {/* Right Inline Controls */}
               <div className="flex items-center gap-1 shrink-0">
-                {/* Role Dropdown */}
+                {/* Auto Model Selector Dropdown */}
                 <div ref={roleDropdownRef} className="relative">
                   <button
                     type="button"
                     aria-haspopup="listbox"
                     aria-expanded={roleDropdownOpen}
                     onClick={() => setRoleDropdownOpen((prev) => !prev)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-light-on-surface-muted hover:bg-light-surface-subtle hover:text-light-on-surface text-[12px] leading-[16px] font-medium transition-colors duration-150 whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-light-on-surface hover:bg-light-surface-subtle text-[12px] leading-[16px] font-medium transition-colors duration-150 whitespace-nowrap"
                   >
-                    <span>{selectedRole}</span>
-                    <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span
+                      className="w-1.5 h-1.5 rounded-full bg-whatsapp shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span>Auto</span>
+                    <ChevronDown className="w-3.5 h-3.5 text-light-on-surface-muted" aria-hidden="true" />
                   </button>
 
                   {roleDropdownOpen && (
                     <div
                       role="listbox"
-                      aria-label="Pilih role staf"
-                      className="absolute bottom-full right-0 mb-2 w-36 bg-light-surface border border-light-border rounded-[12px] shadow-[0_12px_32px_rgba(15,23,42,0.12)] py-1 z-30"
+                      aria-label="Pilih mode evaluasi"
+                      className="absolute bottom-full right-0 mb-2 w-64 bg-light-surface border border-light-border rounded-[12px] shadow-[0_12px_32px_rgba(15,23,42,0.12)] py-1.5 z-30"
                     >
-                      {ROLE_OPTIONS.map((role) => (
+                      <button
+                        type="button"
+                        role="option"
+                        aria-selected="true"
+                        onClick={() => setRoleDropdownOpen(false)}
+                        className="w-full px-3 py-2 text-left flex items-center justify-between gap-2 bg-primary-tint/50 hover:bg-primary-tint transition-colors"
+                      >
+                        <span className="flex flex-col gap-0.5 min-w-0">
+                          <span className="inline-flex items-center gap-1.5 text-[13px] leading-[18px] font-semibold text-light-on-surface">
+                            <span
+                              className="w-1.5 h-1.5 rounded-full bg-whatsapp shrink-0"
+                              aria-hidden="true"
+                            />
+                            <span>Auto</span>
+                          </span>
+                          <span className="text-[11px] leading-[14px] text-light-on-surface-muted">
+                            Gratis • Mencakup semua
+                          </span>
+                        </span>
+                        <Check
+                          className="w-4 h-4 text-whatsapp shrink-0"
+                          aria-hidden="true"
+                        />
+                      </button>
+
+                      <div className="my-1 border-t border-light-border" />
+
+                      {LOCKED_MODEL_OPTIONS.map((modelName) => (
                         <button
-                          key={role}
+                          key={modelName}
                           type="button"
                           role="option"
-                          aria-selected={selectedRole === role}
+                          aria-selected="false"
                           onClick={() => {
-                            setSelectedRole(role);
                             setRoleDropdownOpen(false);
+                            setPrankModelName(modelName);
                           }}
-                          className={`w-full px-3 py-1.5 text-left text-[13px] transition-colors ${
-                            selectedRole === role
-                              ? "bg-primary-tint text-on-primary-tint font-medium"
-                              : "text-light-on-surface hover:bg-light-surface-subtle"
-                          }`}
+                          className="w-full px-3 py-2 text-left flex items-center justify-between gap-2 text-[13px] leading-[18px] text-light-on-surface-muted hover:bg-light-surface-subtle hover:text-light-on-surface transition-colors"
                         >
-                          {role}
+                          <span className="truncate">{modelName}</span>
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-light-surface-subtle border border-light-border text-[10px] leading-[14px] font-semibold text-light-on-surface-muted shrink-0">
+                            <Lock className="w-2.5 h-2.5" aria-hidden="true" />
+                            <span>Pro</span>
+                          </span>
                         </button>
                       ))}
                     </div>
@@ -1084,6 +1123,40 @@ export default function App() {
         promptText={geminiCheckPrompt}
         onClose={() => setGeminiCheckOpen(false)}
       />
+
+      {/* Playful Auto Model Prank Modal */}
+      {prankModelName && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="prank-modal-title"
+          className="fixed inset-0 z-50 bg-light-on-background/35 backdrop-blur-[2px] flex items-center justify-center p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setPrankModelName(null);
+          }}
+        >
+          <section className="w-full max-w-[400px] bg-light-surface border border-light-border rounded-[16px] shadow-[0_20px_50px_rgba(15,23,42,0.18)] p-6 flex flex-col gap-4">
+            <h2
+              id="prank-modal-title"
+              className="font-title text-[18px] leading-[26px] font-semibold tracking-[-0.15px] text-light-on-surface"
+            >
+              Khusus Pengguna Berbayar... Bercanda! 😄
+            </h2>
+            <p className="text-[14px] leading-[22px] text-light-on-surface-muted text-pretty">
+              Tenang, nggak ada yang perlu dibayar kok. Mode Auto sudah otomatis
+              mencakup semua model terbaik (termasuk {prankModelName}) secara
+              gratis untukmu.
+            </p>
+            <button
+              type="button"
+              onClick={() => setPrankModelName(null)}
+              className="w-full px-4 py-2.5 rounded-[10px] bg-primary text-on-primary text-[14px] leading-[20px] font-medium hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            >
+              Oke, Tetap Pakai Auto
+            </button>
+          </section>
+        </div>
+      )}
     </div>
   );
 }
