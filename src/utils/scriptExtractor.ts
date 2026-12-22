@@ -1,6 +1,7 @@
 import * as pdfjsLib from "pdfjs-dist";
 import pdfjsWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import mammoth from "mammoth";
+import * as XLSX from "xlsx";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
 
@@ -16,6 +17,17 @@ function extensionOf(file: File): string {
     return ".docx";
   if (file.type === "text/plain") return ".txt";
   if (file.type === "text/markdown") return ".md";
+  if (file.type === "text/csv") return ".csv";
+  if (
+    file.type ===
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+  )
+    return ".xlsx";
+  if (
+    file.type === "application/vnd.ms-excel" ||
+    file.type === "application/vnd.ms-excel.sheet.binary.macroEnabled.12"
+  )
+    return ".xls";
   return "";
 }
 
@@ -91,6 +103,57 @@ async function extractDocxText(file: File): Promise<string> {
   return text;
 }
 
+async function extractSpreadsheetText(file: File, ext: string): Promise<string> {
+  const label = ext === ".csv" ? "CSV" : "Excel";
+  let workbook: XLSX.WorkBook;
+  try {
+    const arrayBuffer = await file.arrayBuffer();
+    workbook = XLSX.read(arrayBuffer, { type: "array" });
+  } catch {
+    throw new Error(
+      `File ${label} ini rusak atau tidak dapat dibaca. Coba unggah file lain.`
+    );
+  }
+
+  const sections: string[] = [];
+  for (const sheetName of workbook.SheetNames) {
+    const worksheet = workbook.Sheets[sheetName];
+    if (!worksheet) continue;
+    const rows = XLSX.utils.sheet_to_json(worksheet, {
+      header: 1,
+      defval: "",
+      raw: true,
+    }) as unknown[][];
+
+    const lines: string[] = [];
+    for (const row of rows) {
+      const cells = row.map((cell) =>
+        String(cell ?? "")
+          .replace(/\r\n/g, "\n")
+          .replace(/\n/g, " ")
+          .replace(/\|/g, "\\|")
+          .trim()
+      );
+      while (cells.length > 0 && cells[cells.length - 1] === "") {
+        cells.pop();
+      }
+      if (cells.every((cell) => cell === "")) continue;
+      lines.push(`| ${cells.join(" | ")} |`);
+    }
+
+    if (lines.length === 0) continue;
+    sections.push(`## Sheet: ${sheetName}\n\n${lines.join("\n")}`);
+  }
+
+  const text = cleanText(sections.join("\n\n"));
+  if (!text) {
+    throw new Error(
+      `Tidak ada teks yang bisa dibaca dari file ${label} ini.`
+    );
+  }
+  return text;
+}
+
 export async function extractScriptText(file: File): Promise<string> {
   const ext = extensionOf(file);
 
@@ -110,7 +173,11 @@ export async function extractScriptText(file: File): Promise<string> {
     return extractPdfText(file);
   }
 
+  if (ext === ".xlsx" || ext === ".xls" || ext === ".csv") {
+    return extractSpreadsheetText(file, ext);
+  }
+
   throw new Error(
-    "Jenis file ini belum didukung. Gunakan file PDF, Word (.docx), atau teks (.txt/.md)."
+    "Jenis file ini belum didukung. Gunakan file PDF, Word (.docx), Excel (.xlsx/.xls), CSV (.csv), atau teks (.txt/.md)."
   );
 }

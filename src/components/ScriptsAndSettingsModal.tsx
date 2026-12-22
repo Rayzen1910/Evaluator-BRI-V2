@@ -232,7 +232,7 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                   ref={fileInputRef}
                   type="file"
                   multiple
-                  accept=".pdf,.docx,.txt,.md"
+                  accept=".pdf,.docx,.xlsx,.xls,.csv,.txt,.md"
                   className="hidden"
                   onChange={(e) => {
                     if (e.target.files?.length) {
@@ -274,7 +274,7 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                       atau <span className="text-primary font-medium">klik untuk memilih</span> dari komputer
                     </span>
                     <span className="text-[12px] leading-[16px] font-medium text-light-on-surface-muted">
-                      Mendukung .pdf, .docx, atau .txt — bisa unggah banyak file sekaligus
+                      Mendukung .pdf, .docx, .xlsx, .csv, atau .txt — bisa unggah banyak file sekaligus
                     </span>
                   </div>
                 </button>
