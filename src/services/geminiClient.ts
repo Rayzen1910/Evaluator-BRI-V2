@@ -7,10 +7,10 @@ import type {
 
 /** Urutan model yang dicoba bergantian saat layanan sedang sibuk. */
 export const GEMINI_MODEL_CHAIN = [
-  "gemini-helium",
-  "gemini-4-hydrogen",
-  "gemini-3.8-flash",
   "gemini-3.6-flash",
+  "gemini-3.8-flash",
+  "gemini-4-hydrogen",
+  "gemini-helium",
 ] as const;
 
 export interface CallWithModelFallbackOptions {
@@ -44,6 +44,17 @@ const MSG_FILE_NOT_READY =
 const MSG_FILE_FAILED =
   "Maaf, rekaman belum dapat diproses. Silakan periksa kembali berkasnya, lalu coba lagi.";
 const MSG_CANCELLED = "Proses penilaian dibatalkan. Silakan coba lagi bila ingin melanjutkan.";
+const MSG_OPENROUTER_KEY_REQUIRED =
+  "Kunci OpenRouter belum diisi. Silakan isi dulu di Pengaturan, lalu coba lagi.";
+const MSG_OPENROUTER_KEY_INVALID =
+  "Kunci OpenRouter yang dipakai belum dapat digunakan. Silakan periksa kembali kunci di Pengaturan, lalu coba lagi.";
+const MSG_OPENROUTER_RATE_LIMIT =
+  "Layanan tambahan sedang ramai atau sudah mencapai batas pemakaian. Silakan coba lagi dengan cara lain.";
+const MSG_OPENROUTER_NETWORK =
+  "Maaf, sambungan ke layanan tambahan mengalami gangguan. Silakan coba lagi sebentar lagi.";
+const MSG_OPENROUTER_EMPTY =
+  "Maaf, jawaban dari layanan tambahan belum berhasil didapatkan. Silakan coba lagi.";
+export const OPENROUTER_NEMOTRON_MODEL = "nvidia/nemotron-3.5-lightning:free";
 
 const DEFAULT_TIMEOUT_MS = 120_000;
 const EVALUATE_TIMEOUT_MS = 240_000;
@@ -722,4 +733,152 @@ export async function followUpDirect(
   );
 
   return result;
+}
+
+// ---------------------------------------------------------------------------
+// Pertanyaan lanjutan lewat OpenRouter (Nemotron 3.5 Lightning)
+// ---------------------------------------------------------------------------
+
+export interface FollowUpWithOpenRouterParams {
+  apiKey: string;
+  session: Pick<EvaluationSession, "evaluation"> | { evaluation: EvaluationResult };
+  scripts: ScriptLike[];
+  question: string;
+  signal?: AbortSignal;
+  /** Alias opsional agar mudah dipakai pemanggil yang memakai nama lama. */
+  evaluation?: EvaluationResult;
+  activeScripts?: ScriptLike[];
+}
+
+/**
+ * Menjawab pertanyaan lanjutan lewat OpenRouter dengan model
+ * nvidia/nemotron-3.5-lightning:free, terbatas pada sesi penilaian aktif
+ * dan skrip aktif yang diberikan. Bila layanan tambahan gagal (batas
+ * pemakaian, kunci bermasalah, atau gangguan sambungan), fungsi ini
+ * melempar galat berbahasa Indonesia yang jelas supaya pemanggil dapat
+ * beralih ke Gemini.
+ */
+export async function followUpWithOpenRouter(
+  params: FollowUpWithOpenRouterParams
+): Promise<string> {
+  const apiKey = (params.apiKey ?? "").trim();
+  if (!apiKey) throw new Error(MSG_OPENROUTER_KEY_REQUIRED);
+
+  const question = (params.question ?? "").trim();
+  if (!question) throw new Error("Pertanyaan tidak boleh kosong.");
+  const evaluation = params.evaluation ?? params.session?.evaluation;
+  if (!evaluation) throw new Error("Data hasil penilaian tidak ditemukan.");
+
+  if (params.signal?.aborted) throw new Error(MSG_CANCELLED);
+
+  const scripts = (params.scripts ?? params.activeScripts ?? []).slice(0, 5);
+  const scriptsContext =
+    scripts.length > 0
+      ? scripts
+          .map((s) => `- ${s.name}: ${String(s.content ?? "").slice(0, 2000)}`)
+          .join("\n")
+      : "Tidak ada skrip tambahan.";
+
+  const contextPrompt = [
+    `=== DATA HASIL PENILAIAN ===`,
+    JSON.stringify(evaluation, null, 2),
+    ``,
+    `=== RINGKASAN SKRIP AKTIF ===`,
+    scriptsContext,
+    ``,
+    `=== PERTANYAAN PENILAI ===`,
+    question,
+  ].join("\n");
+
+  // Gabungkan sinyal pemanggil dengan batas waktu agar tidak menggantung.
+  const controller = new AbortController();
+  let timedOut = false;
+  const onOuterAbort = () => controller.abort();
+  if (params.signal) {
+    if (params.signal.aborted) controller.abort();
+    else params.signal.addEventListener("abort", onOuterAbort, { once: true });
+  }
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, FOLLOW_UP_TIMEOUT_MS);
+
+  try {
+    let response: Response;
+    try {
+      response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          model: OPENROUTER_NEMOTRON_MODEL,
+          messages: [
+            { role: "system", content: STATIC_FOLLOW_UP_RULES },
+            { role: "user", content: contextPrompt },
+          ],
+        }),
+        signal: controller.signal,
+      });
+    } catch (err) {
+      if (params.signal?.aborted) throw new Error(MSG_CANCELLED);
+      if (timedOut) throw new Error(MSG_OPENROUTER_RATE_LIMIT);
+      const networkError = new Error(MSG_OPENROUTER_NETWORK);
+      (networkError as { cause?: unknown }).cause = err;
+      throw networkError;
+    }
+
+    if (!response.ok) {
+      // Badan tanggapan hanya untuk diagnosis internal; pesan ke pengguna
+      // selalu jelas dalam Bahasa Indonesia agar pemanggil bisa beralih.
+      try {
+        await response.text();
+      } catch {
+        // Abaikan: status HTTP sudah cukup sebagai penanda kegagalan.
+      }
+      if (response.status === 401 || response.status === 403) {
+        throw new Error(MSG_OPENROUTER_KEY_INVALID);
+      }
+      if (
+        response.status === 429 ||
+        response.status === 500 ||
+        response.status === 502 ||
+        response.status === 503 ||
+        response.status === 504
+      ) {
+        throw new Error(MSG_OPENROUTER_RATE_LIMIT);
+      }
+      throw new Error(MSG_OPENROUTER_NETWORK);
+    }
+
+    let data: {
+      choices?: Array<{
+        message?: {
+          content?: string | Array<{ type?: string; text?: string }>;
+        };
+      }>;
+    };
+    try {
+      data = (await response.json()) as typeof data;
+    } catch {
+      throw new Error(MSG_OPENROUTER_EMPTY);
+    }
+
+    const content = data.choices?.[0]?.message?.content;
+    const answer =
+      typeof content === "string"
+        ? content.trim()
+        : Array.isArray(content)
+          ? content
+              .map((part) => (typeof part?.text === "string" ? part.text : ""))
+              .join("")
+              .trim()
+          : "";
+    if (!answer) throw new Error(MSG_OPENROUTER_EMPTY);
+    return answer;
+  } finally {
+    clearTimeout(timer);
+    if (params.signal) params.signal.removeEventListener("abort", onOuterAbort);
+  }
 }

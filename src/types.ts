@@ -70,6 +70,7 @@ export interface ScriptFile {
 export interface AppSettings {
   fastModeAudioOnly: boolean;
   geminiApiKey?: string;
+  openRouterApiKey?: string;
   keepScreenAwake?: boolean;
   unitName: string;
   slaLimit: string;
