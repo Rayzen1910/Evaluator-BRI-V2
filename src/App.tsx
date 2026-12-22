@@ -975,17 +975,12 @@ export default function App() {
                         onClick={() => setRoleDropdownOpen(false)}
                         className="w-full px-3 py-2 text-left flex items-center justify-between gap-2 bg-primary-tint/50 hover:bg-primary-tint transition-colors"
                       >
-                        <span className="flex flex-col gap-0.5 min-w-0">
-                          <span className="inline-flex items-center gap-1.5 text-[13px] leading-[18px] font-semibold text-light-on-surface">
-                            <span
-                              className="w-1.5 h-1.5 rounded-full bg-whatsapp shrink-0"
-                              aria-hidden="true"
-                            />
-                            <span>Auto</span>
-                          </span>
-                          <span className="text-[11px] leading-[14px] text-light-on-surface-muted">
-                            Gratis • Mencakup semua
-                          </span>
+                        <span className="inline-flex items-center gap-1.5 text-[13px] leading-[18px] font-semibold text-light-on-surface min-w-0">
+                          <span
+                            className="w-1.5 h-1.5 rounded-full bg-whatsapp shrink-0"
+                            aria-hidden="true"
+                          />
+                          <span>Auto</span>
                         </span>
                         <Check
                           className="w-4 h-4 text-whatsapp shrink-0"
