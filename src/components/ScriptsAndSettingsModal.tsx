@@ -14,6 +14,14 @@ import {
 import { AppSettings, HealthStatus, ScriptFile } from "../types";
 import { formatBytes } from "../utils/formatters";
 import { extractScriptText } from "../utils/scriptExtractor";
+import { normalizeApiKeys } from "../services/geminiClient";
+
+function maskApiKey(key: string): string {
+  const trimmed = key.trim();
+  if (trimmed.length <= 6) return "••••";
+  if (trimmed.length <= 10) return `${trimmed.slice(0, 2)}••••${trimmed.slice(-2)}`;
+  return `${trimmed.slice(0, 4)}••••${trimmed.slice(-4)}`;
+}
 
 interface ScriptsAndSettingsModalProps {
   open: boolean;
@@ -63,12 +71,51 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
   const [openRouterDraft, setOpenRouterDraft] = useState("");
   const [showOpenRouterKey, setShowOpenRouterKey] = useState(false);
 
+  const geminiKeys = normalizeApiKeys(
+    settings.geminiApiKeys?.length ? settings.geminiApiKeys : settings.geminiApiKey
+  );
+  const openRouterKeys = normalizeApiKeys(
+    settings.openRouterApiKeys?.length
+      ? settings.openRouterApiKeys
+      : settings.openRouterApiKey
+  );
+
+  const saveGeminiKeys = (nextKeys: string[]) => {
+    const normalized = normalizeApiKeys(nextKeys);
+    onUpdateSettings({
+      geminiApiKeys: normalized,
+      geminiApiKey: normalized[0] ?? "",
+    });
+  };
+
+  const saveOpenRouterKeys = (nextKeys: string[]) => {
+    const normalized = normalizeApiKeys(nextKeys);
+    onUpdateSettings({
+      openRouterApiKeys: normalized,
+      openRouterApiKey: normalized[0] ?? "",
+    });
+  };
+
+  const handleAddGeminiKeys = (rawInput = geminiDraft) => {
+    const incoming = normalizeApiKeys(rawInput);
+    if (incoming.length === 0) return;
+    saveGeminiKeys([...geminiKeys, ...incoming]);
+    setGeminiDraft("");
+  };
+
+  const handleAddOpenRouterKeys = (rawInput = openRouterDraft) => {
+    const incoming = normalizeApiKeys(rawInput);
+    if (incoming.length === 0) return;
+    saveOpenRouterKeys([...openRouterKeys, ...incoming]);
+    setOpenRouterDraft("");
+  };
+
   useEffect(() => {
     if (open) {
-      setGeminiDraft(settings.geminiApiKey ?? "");
-      setOpenRouterDraft(settings.openRouterApiKey ?? "");
+      setGeminiDraft("");
+      setOpenRouterDraft("");
     }
-  }, [open, settings.geminiApiKey, settings.openRouterApiKey]);
+  }, [open]);
 
   if (!open) return null;
 
@@ -458,21 +505,51 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                   </label>
                   <span
                     role="status"
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[12px] leading-[14px] font-semibold ${
-                      settings.geminiApiKey?.trim()
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[12px] leading-[14px] font-semibold tabular-nums ${
+                      geminiKeys.length > 0
                         ? "bg-whatsapp-tint text-on-whatsapp-tint"
                         : "bg-warning-tint text-on-warning-tint"
                     }`}
                   >
                     <span
                       className={`w-1.5 h-1.5 rounded-full ${
-                        settings.geminiApiKey?.trim() ? "bg-whatsapp" : "bg-warning"
+                        geminiKeys.length > 0 ? "bg-whatsapp" : "bg-warning"
                       }`}
                       aria-hidden="true"
                     />
-                    <span>{settings.geminiApiKey?.trim() ? "Tersambung" : "Belum Diisi"}</span>
+                    <span>
+                      {geminiKeys.length > 0
+                        ? `${geminiKeys.length} Kunci Aktif`
+                        : "Belum Diisi"}
+                    </span>
                   </span>
                 </div>
+
+                {geminiKeys.length > 0 && (
+                  <ul className="flex flex-wrap gap-2">
+                    {geminiKeys.map((key) => (
+                      <li
+                        key={key}
+                        className="inline-flex items-center gap-1.5 pl-2.5 pr-1 py-1 rounded-[8px] bg-light-surface-subtle border border-light-border text-[12px] leading-[16px] text-light-on-surface"
+                      >
+                        <span className="font-mono tabular-nums">
+                          {maskApiKey(key)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            saveGeminiKeys(geminiKeys.filter((k) => k !== key))
+                          }
+                          aria-label={`Hapus kunci ${maskApiKey(key)}`}
+                          title="Hapus kunci"
+                          className="inline-flex items-center justify-center w-6 h-6 rounded-[6px] text-light-on-surface-muted hover:bg-danger-tint hover:text-danger transition-colors"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
 
                 <div className="flex items-center gap-2">
                   <div className="relative flex-1 min-w-0">
@@ -481,13 +558,20 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                       type={showGeminiKey ? "text" : "password"}
                       value={geminiDraft}
                       onChange={(e) => setGeminiDraft(e.target.value)}
+                      onPaste={(e) => {
+                        const pasted = e.clipboardData.getData("text");
+                        if (/[\n\r,]/.test(pasted)) {
+                          e.preventDefault();
+                          handleAddGeminiKeys(pasted);
+                        }
+                      }}
                       onKeyDown={(e) => {
                         if (e.key === "Enter") {
                           e.preventDefault();
-                          onUpdateSettings({ geminiApiKey: geminiDraft.trim() });
+                          handleAddGeminiKeys();
                         }
                       }}
-                      placeholder="Tempel kunci di sini"
+                      placeholder="Tempel satu atau banyak kunci"
                       autoComplete="off"
                       spellCheck={false}
                       className="w-full px-3.5 py-2 pr-10 rounded-[10px] bg-light-surface border border-light-border text-[14px] leading-[20px] text-light-on-surface placeholder:text-light-on-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
@@ -509,15 +593,15 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                   </div>
                   <button
                     type="button"
-                    onClick={() => onUpdateSettings({ geminiApiKey: geminiDraft.trim() })}
+                    onClick={() => handleAddGeminiKeys()}
                     className="px-4 py-2 rounded-[10px] bg-primary text-on-primary text-[14px] leading-[20px] font-medium hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary shrink-0"
                   >
-                    Simpan
+                    Tambah
                   </button>
                 </div>
 
                 <p className="text-[12px] leading-[16px] text-light-on-surface-muted">
-                  Kunci hanya disimpan di browser komputer ini.
+                  Jika satu kunci penuh, sistem otomatis pindah ke kunci berikutnya. Bisa tempel banyak kunci sekaligus (dipisah baris baru atau koma). Kunci hanya disimpan di browser komputer ini.
                 </p>
                 <p className="text-[12px] leading-[16px]">
                   <a
@@ -542,21 +626,53 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                   </label>
                   <span
                     role="status"
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[12px] leading-[14px] font-semibold ${
-                      settings.openRouterApiKey?.trim()
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[12px] leading-[14px] font-semibold tabular-nums ${
+                      openRouterKeys.length > 0
                         ? "bg-whatsapp-tint text-on-whatsapp-tint"
                         : "bg-light-surface-subtle text-light-on-surface-muted"
                     }`}
                   >
                     <span
                       className={`w-1.5 h-1.5 rounded-full ${
-                        settings.openRouterApiKey?.trim() ? "bg-whatsapp" : "bg-light-border-strong"
+                        openRouterKeys.length > 0 ? "bg-whatsapp" : "bg-light-border-strong"
                       }`}
                       aria-hidden="true"
                     />
-                    <span>{settings.openRouterApiKey?.trim() ? "Aktif" : "Opsional"}</span>
+                    <span>
+                      {openRouterKeys.length > 0
+                        ? `${openRouterKeys.length} Kunci Aktif`
+                        : "Belum Diisi"}
+                    </span>
                   </span>
                 </div>
+
+                {openRouterKeys.length > 0 && (
+                  <ul className="flex flex-wrap gap-2">
+                    {openRouterKeys.map((key) => (
+                      <li
+                        key={key}
+                        className="inline-flex items-center gap-1.5 pl-2.5 pr-1 py-1 rounded-[8px] bg-light-surface-subtle border border-light-border text-[12px] leading-[16px] text-light-on-surface"
+                      >
+                        <span className="font-mono tabular-nums">
+                          {maskApiKey(key)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            saveOpenRouterKeys(
+                              openRouterKeys.filter((k) => k !== key)
+                            )
+                          }
+                          aria-label={`Hapus kunci ${maskApiKey(key)}`}
+                          title="Hapus kunci"
+                          className="inline-flex items-center justify-center w-6 h-6 rounded-[6px] text-light-on-surface-muted hover:bg-danger-tint hover:text-danger transition-colors"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
 
                 <div className="flex items-center gap-2">
                   <div className="relative flex-1 min-w-0">
@@ -565,13 +681,20 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                       type={showOpenRouterKey ? "text" : "password"}
                       value={openRouterDraft}
                       onChange={(e) => setOpenRouterDraft(e.target.value)}
+                      onPaste={(e) => {
+                        const pasted = e.clipboardData.getData("text");
+                        if (/[\n\r,]/.test(pasted)) {
+                          e.preventDefault();
+                          handleAddOpenRouterKeys(pasted);
+                        }
+                      }}
                       onKeyDown={(e) => {
                         if (e.key === "Enter") {
                           e.preventDefault();
-                          onUpdateSettings({ openRouterApiKey: openRouterDraft.trim() });
+                          handleAddOpenRouterKeys();
                         }
                       }}
-                      placeholder="Tempel kunci di sini"
+                      placeholder="Tempel satu atau banyak kunci"
                       autoComplete="off"
                       spellCheck={false}
                       className="w-full px-3.5 py-2 pr-10 rounded-[10px] bg-light-surface border border-light-border text-[14px] leading-[20px] text-light-on-surface placeholder:text-light-on-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
@@ -593,15 +716,15 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                   </div>
                   <button
                     type="button"
-                    onClick={() => onUpdateSettings({ openRouterApiKey: openRouterDraft.trim() })}
+                    onClick={() => handleAddOpenRouterKeys()}
                     className="px-4 py-2 rounded-[10px] bg-primary text-on-primary text-[14px] leading-[20px] font-medium hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary shrink-0"
                   >
-                    Simpan
+                    Tambah
                   </button>
                 </div>
 
                 <p className="text-[12px] leading-[16px] text-light-on-surface-muted">
-                  Dipakai untuk tanya-jawab cepat. Jika kosong, chat otomatis memakai Gemini.
+                  Dipakai untuk tanya-jawab cepat. Jika satu kunci penuh, sistem otomatis pindah ke kunci berikutnya. Jika kosong, chat otomatis memakai Gemini.
                 </p>
                 <p className="text-[12px] leading-[16px]">
                   <a

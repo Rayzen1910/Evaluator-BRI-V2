@@ -43,6 +43,7 @@ import {
   evaluateRoleplayDirect,
   followUpDirect,
   followUpWithOpenRouter,
+  normalizeApiKeys,
 } from "./services/geminiClient";
 import {
   loadStoredScripts,
@@ -220,7 +221,25 @@ export default function App() {
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  const hasDirectKey = Boolean(settings.geminiApiKey?.trim());
+  const geminiApiKeys = useMemo(
+    () =>
+      normalizeApiKeys(
+        settings.geminiApiKeys?.length
+          ? settings.geminiApiKeys
+          : settings.geminiApiKey
+      ),
+    [settings.geminiApiKeys, settings.geminiApiKey]
+  );
+  const openRouterApiKeys = useMemo(
+    () =>
+      normalizeApiKeys(
+        settings.openRouterApiKeys?.length
+          ? settings.openRouterApiKeys
+          : settings.openRouterApiKey
+      ),
+    [settings.openRouterApiKeys, settings.openRouterApiKey]
+  );
+  const hasDirectKey = geminiApiKeys.length > 0;
   const serverConfigured = Boolean(
     health.geminiConfigured ||
       (health as HealthStatus & { configured?: boolean }).configured
@@ -347,7 +366,8 @@ export default function App() {
         const answerWithGemini = async (): Promise<string> => {
           if (hasDirectKey) {
             return followUpDirect({
-              apiKey: settings.geminiApiKey,
+              apiKey: geminiApiKeys[0],
+              apiKeys: geminiApiKeys,
               evaluation: activeSession.evaluation,
               question: trimmed,
               activeScripts: activeScriptList,
@@ -370,24 +390,18 @@ export default function App() {
           return data.answer as string;
         };
 
-        if (settings.openRouterApiKey?.trim()) {
+        if (openRouterApiKeys.length > 0) {
           try {
             answer = await followUpWithOpenRouter({
-              apiKey: settings.openRouterApiKey,
+              apiKey: openRouterApiKeys[0],
+              apiKeys: openRouterApiKeys,
               session: activeSession,
               scripts: activeScriptList,
               question: trimmed,
+              onStatus: setSubmitLabel,
             });
           } catch {
-            answer = hasDirectKey
-              ? await followUpDirect({
-                  apiKey: settings.geminiApiKey,
-                  evaluation: activeSession.evaluation,
-                  question: trimmed,
-                  activeScripts: activeScriptList,
-                  onStatus: setSubmitLabel,
-                })
-              : await answerWithGemini();
+            answer = await answerWithGemini();
           }
         } else {
           answer = await answerWithGemini();
@@ -452,7 +466,8 @@ export default function App() {
       let evaluation: EvaluationResult;
       if (hasDirectKey) {
         evaluation = await evaluateRoleplayDirect({
-          apiKey: settings.geminiApiKey,
+          apiKey: geminiApiKeys[0],
+          apiKeys: geminiApiKeys,
           media: fileToSend,
           mediaName: fileToSend?.name,
           mediaMimeType: fileToSend?.type,
