@@ -43,6 +43,7 @@ import { GeminiCheckModal } from "./components/GeminiCheckModal";
 import {
   evaluateRoleplayDirect,
   followUpDirect,
+  followUpWithFreeAi,
   followUpWithOpenRouter,
   normalizeApiKeys,
 } from "./services/geminiClient";
@@ -119,6 +120,10 @@ export default function App() {
       ...(Array.isArray(stored.openRouterApiKeys) ? stored.openRouterApiKeys : []),
       ...(stored.openRouterApiKey ? [stored.openRouterApiKey] : []),
     ]);
+    const hydratedFreeAiKeys = normalizeApiKeys([
+      ...(Array.isArray(stored.freeAiApiKeys) ? stored.freeAiApiKeys : []),
+      ...(stored.freeAiApiKey ? [stored.freeAiApiKey] : []),
+    ]);
     return {
       ...DEFAULT_SETTINGS,
       ...stored,
@@ -126,6 +131,8 @@ export default function App() {
       geminiApiKey: hydratedGeminiKeys[0] ?? "",
       openRouterApiKeys: hydratedOpenRouterKeys,
       openRouterApiKey: hydratedOpenRouterKeys[0] ?? "",
+      freeAiApiKeys: hydratedFreeAiKeys,
+      freeAiApiKey: hydratedFreeAiKeys[0] ?? "",
     };
   });
 
@@ -261,6 +268,15 @@ export default function App() {
           : settings.openRouterApiKey
       ),
     [settings.openRouterApiKeys, settings.openRouterApiKey]
+  );
+  const freeAiApiKeys = useMemo(
+    () =>
+      normalizeApiKeys(
+        settings.freeAiApiKeys?.length
+          ? settings.freeAiApiKeys
+          : settings.freeAiApiKey
+      ),
+    [settings.freeAiApiKeys, settings.freeAiApiKey]
   );
   const hasDirectKey = geminiApiKeys.length > 0;
   const serverConfigured = Boolean(
@@ -413,6 +429,17 @@ export default function App() {
           return data.answer as string;
         };
 
+        const answerWithFreeAi = async (): Promise<string> => {
+          return followUpWithFreeAi({
+            apiKey: freeAiApiKeys[0],
+            apiKeys: freeAiApiKeys,
+            session: activeSession,
+            scripts: activeScriptList,
+            question: trimmed,
+            onStatus: setSubmitLabel,
+          });
+        };
+
         if (openRouterApiKeys.length > 0) {
           try {
             answer = await followUpWithOpenRouter({
@@ -423,6 +450,20 @@ export default function App() {
               question: trimmed,
               onStatus: setSubmitLabel,
             });
+          } catch {
+            if (freeAiApiKeys.length > 0) {
+              try {
+                answer = await answerWithFreeAi();
+              } catch {
+                answer = await answerWithGemini();
+              }
+            } else {
+              answer = await answerWithGemini();
+            }
+          }
+        } else if (freeAiApiKeys.length > 0) {
+          try {
+            answer = await answerWithFreeAi();
           } catch {
             answer = await answerWithGemini();
           }
@@ -1101,6 +1142,18 @@ export default function App() {
               ]);
               next.openRouterApiKeys = cleaned;
               next.openRouterApiKey = cleaned[0] ?? "";
+            }
+            if ("freeAiApiKeys" in patch) {
+              const cleaned = normalizeApiKeys(patch.freeAiApiKeys);
+              next.freeAiApiKeys = cleaned;
+              next.freeAiApiKey = cleaned[0] ?? "";
+            } else if ("freeAiApiKey" in patch) {
+              const cleaned = normalizeApiKeys([
+                ...(Array.isArray(prev.freeAiApiKeys) ? prev.freeAiApiKeys : []),
+                ...(patch.freeAiApiKey ? [patch.freeAiApiKey] : []),
+              ]);
+              next.freeAiApiKeys = cleaned;
+              next.freeAiApiKey = cleaned[0] ?? "";
             }
             return next;
           })

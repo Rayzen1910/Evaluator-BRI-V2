@@ -93,6 +93,9 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
   const [openRouterDraft, setOpenRouterDraft] = useState("");
   const [showOpenRouterKey, setShowOpenRouterKey] = useState(false);
   const [openRouterNotice, setOpenRouterNotice] = useState<string | null>(null);
+  const [freeAiDraft, setFreeAiDraft] = useState("");
+  const [showFreeAiKey, setShowFreeAiKey] = useState(false);
+  const [freeAiNotice, setFreeAiNotice] = useState<string | null>(null);
 
   const geminiKeys = splitAndDedupeApiKeys(
     normalizeApiKeys(settings.geminiApiKeys),
@@ -101,6 +104,10 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
   const openRouterKeys = splitAndDedupeApiKeys(
     normalizeApiKeys(settings.openRouterApiKeys),
     normalizeApiKeys(settings.openRouterApiKey)
+  );
+  const freeAiKeys = splitAndDedupeApiKeys(
+    normalizeApiKeys(settings.freeAiApiKeys),
+    normalizeApiKeys(settings.freeAiApiKey)
   );
 
   const saveGeminiKeys = (nextKeys: string[]) => {
@@ -116,6 +123,14 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
     onUpdateSettings({
       openRouterApiKeys: deduped,
       openRouterApiKey: deduped[0] ?? "",
+    });
+  };
+
+  const saveFreeAiKeys = (nextKeys: string[]) => {
+    const deduped = splitAndDedupeApiKeys(nextKeys);
+    onUpdateSettings({
+      freeAiApiKeys: deduped,
+      freeAiApiKey: deduped[0] ?? "",
     });
   };
 
@@ -159,12 +174,34 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
     setOpenRouterDraft("");
   };
 
+  const handleAddFreeAiKeys = (rawInput = freeAiDraft) => {
+    const incoming = splitAndDedupeApiKeys(rawInput);
+    if (incoming.length === 0) return;
+    const existingSet = new Set(freeAiKeys);
+    const added = incoming.filter((k) => !existingSet.has(k));
+    if (added.length === 0) {
+      setFreeAiNotice("Kunci tersebut sudah ada di daftar.");
+      setFreeAiDraft("");
+      return;
+    }
+    saveFreeAiKeys([...freeAiKeys, ...added]);
+    const skipped = incoming.length - added.length;
+    setFreeAiNotice(
+      skipped > 0
+        ? `${added.length} kunci ditambahkan (${skipped} sudah ada).`
+        : `${added.length} kunci ditambahkan.`
+    );
+    setFreeAiDraft("");
+  };
+
   useEffect(() => {
     if (open) {
       setGeminiDraft("");
       setOpenRouterDraft("");
+      setFreeAiDraft("");
       setGeminiNotice(null);
       setOpenRouterNotice(null);
+      setFreeAiNotice(null);
     }
   }, [open]);
 
@@ -816,6 +853,145 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                 <p className="text-[12px] leading-[16px]">
                   <a
                     href="https://openrouter.ai/keys"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-primary font-medium hover:underline"
+                  >
+                    Buat kunci gratis
+                  </a>
+                </p>
+              </div>
+
+              {/* 1c. Section: Kunci FreeAI opsional sebagai cadangan chat kedua */}
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-3">
+                  <label
+                    htmlFor="freeai-api-key"
+                    className="font-title text-[15px] leading-[22px] font-semibold text-light-on-surface"
+                  >
+                    Kunci FreeAI (Opsional — Cadangan Chat)
+                  </label>
+                  <span
+                    role="status"
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[12px] leading-[14px] font-semibold tabular-nums ${
+                      freeAiKeys.length > 0
+                        ? "bg-whatsapp-tint text-on-whatsapp-tint"
+                        : "bg-light-surface-subtle text-light-on-surface-muted"
+                    }`}
+                  >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        freeAiKeys.length > 0 ? "bg-whatsapp" : "bg-light-border-strong"
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <span>
+                      {freeAiKeys.length > 0
+                        ? `${freeAiKeys.length} Kunci Aktif`
+                        : "Opsional"}
+                    </span>
+                  </span>
+                </div>
+
+                {freeAiKeys.length > 0 && (
+                  <ul className="flex flex-col gap-1.5">
+                    {freeAiKeys.map((key) => (
+                      <li
+                        key={key}
+                        className="flex items-center justify-between gap-2 pl-3 pr-1.5 py-1.5 rounded-[8px] bg-light-surface-subtle border border-light-border text-[12px] leading-[16px] text-light-on-surface"
+                      >
+                        <span className="font-mono tabular-nums truncate">
+                          {maskApiKey(key)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            saveFreeAiKeys(freeAiKeys.filter((k) => k !== key));
+                            setFreeAiNotice(null);
+                          }}
+                          aria-label={`Hapus kunci ${maskApiKey(key)}`}
+                          title="Hapus kunci"
+                          className="inline-flex items-center justify-center w-7 h-7 rounded-[6px] text-light-on-surface-muted hover:bg-danger-tint hover:text-danger transition-colors shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+
+                <div className="flex items-start gap-2">
+                  <div className="relative flex-1 min-w-0">
+                    <textarea
+                      id="freeai-api-key"
+                      rows={2}
+                      value={freeAiDraft}
+                      onChange={(e) => {
+                        setFreeAiDraft(e.target.value);
+                        if (freeAiNotice) setFreeAiNotice(null);
+                      }}
+                      onPaste={(e) => {
+                        const pasted = e.clipboardData.getData("text");
+                        if (/[\s,;]/.test(pasted.trim())) {
+                          e.preventDefault();
+                          handleAddFreeAiKeys(pasted);
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && !e.shiftKey) {
+                          e.preventDefault();
+                          handleAddFreeAiKeys(e.currentTarget.value);
+                        }
+                      }}
+                      placeholder="Tempel satu atau banyak kunci (baris baru, koma, titik koma, atau spasi)"
+                      autoComplete="off"
+                      spellCheck={false}
+                      style={
+                        showFreeAiKey
+                          ? undefined
+                          : ({ WebkitTextSecurity: "disc" } as React.CSSProperties)
+                      }
+                      className="w-full px-3.5 py-2 pr-10 rounded-[10px] bg-light-surface border border-light-border text-[14px] leading-[20px] text-light-on-surface placeholder:text-light-on-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary resize-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowFreeAiKey((v) => !v)}
+                      aria-label={showFreeAiKey ? "Sembunyikan kunci" : "Tampilkan kunci"}
+                      aria-pressed={showFreeAiKey}
+                      title={showFreeAiKey ? "Sembunyikan kunci" : "Tampilkan kunci"}
+                      className="absolute right-1 top-1.5 inline-flex items-center justify-center w-8 h-8 rounded-[8px] text-light-on-surface-muted hover:bg-light-surface-subtle hover:text-light-on-surface transition-colors"
+                    >
+                      {showFreeAiKey ? (
+                        <EyeOff className="w-[18px] h-[18px]" aria-hidden="true" />
+                      ) : (
+                        <Eye className="w-[18px] h-[18px]" aria-hidden="true" />
+                      )}
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleAddFreeAiKeys()}
+                    className="px-4 py-2 rounded-[10px] bg-primary text-on-primary text-[14px] leading-[20px] font-medium hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary shrink-0"
+                  >
+                    Tambah
+                  </button>
+                </div>
+
+                {freeAiNotice && (
+                  <p
+                    role="status"
+                    className="text-[12px] leading-[16px] text-primary font-medium"
+                  >
+                    {freeAiNotice}
+                  </p>
+                )}
+
+                <p className="text-[12px] leading-[16px] text-light-on-surface-muted">
+                  Dipakai otomatis jika OpenRouter penuh atau kosong. Hindari mengirim data rahasia.
+                </p>
+                <p className="text-[12px] leading-[16px]">
+                  <a
+                    href="https://www.freeai.com/"
                     target="_blank"
                     rel="noreferrer"
                     className="text-primary font-medium hover:underline"
