@@ -195,13 +195,144 @@ export async function callWithModelFallback<T>(
   throw toPlainError(lastError);
 }
 
-function resolveApiKey(
-  apiKey: string | undefined,
-  settings?: Pick<AppSettings, "geminiApiKey">
-): string {
-  const key = (apiKey ?? settings?.geminiApiKey ?? "").trim();
-  if (!key) throw new Error(MSG_KEY_REQUIRED);
-  return key;
+/**
+ * Menormalisasi daftar kunci: teks dipisah per baris/koma, lalu tiap kunci
+ * dipangkas, yang kosong dibuang, dan duplikat dihilangkan (urutan tetap).
+ * Menerima juga daftar yang tiap isinya masih berisi beberapa kunci
+ * terpisah baris/koma (mis. hasil tempelan dari kotak pengaturan).
+ */
+export function normalizeApiKeys(keys?: string[] | string | null): string[] {
+  if (!keys) return [];
+  const parts = Array.isArray(keys) ? keys : [keys];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const part of parts) {
+    if (typeof part !== "string") continue;
+    for (const token of part.split(/[\n\r,]+/)) {
+      const key = token.trim();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      result.push(key);
+    }
+  }
+  return result;
+}
+
+function dedupeKeys(...sources: Array<string[] | string | undefined>): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const source of sources) {
+    for (const key of normalizeApiKeys(source)) {
+      if (seen.has(key)) continue;
+      seen.add(key);
+      result.push(key);
+    }
+  }
+  return result;
+}
+
+
+function resolveGeminiApiKeys(params: {
+  apiKey?: string;
+  apiKeys?: string[];
+  settings?: Pick<AppSettings, "geminiApiKey" | "geminiApiKeys">;
+}): string[] {
+  const keys = dedupeKeys(
+    params.apiKeys,
+    params.apiKey,
+    params.settings?.geminiApiKeys,
+    params.settings?.geminiApiKey
+  );
+  if (keys.length === 0) throw new Error(MSG_KEY_REQUIRED);
+  return keys;
+}
+
+function resolveOpenRouterApiKeys(params: {
+  apiKey?: string;
+  apiKeys?: string[];
+  settings?: Pick<AppSettings, "openRouterApiKey" | "openRouterApiKeys">;
+}): string[] {
+  const keys = dedupeKeys(
+    params.apiKeys,
+    params.apiKey,
+    params.settings?.openRouterApiKeys,
+    params.settings?.openRouterApiKey
+  );
+  if (keys.length === 0) throw new Error(MSG_OPENROUTER_KEY_REQUIRED);
+  return keys;
+}
+
+/** Batas pemakaian per kunci: ganti kunci berikutnya, bukan model. */
+function isQuotaOrRateLimitError(err: unknown): boolean {
+  if (errorStatus(err) === 429) return true;
+  return /rate.?limit|too many requests|quota|resource_exhausted/i.test(
+    errorText(err)
+  );
+}
+
+interface CallWithKeyAndModelOptions {
+  perModelTimeoutMs?: number;
+  onStatus?: (message: string) => void;
+}
+
+/**
+ * Rotasi kunci lalu model: kunci tidak valid atau habis batas pemakaiannya
+ * langsung pindah ke kunci berikutnya; layanan sibuk mengikuti urutan model
+ * pada kunci yang sama, baru pindah kunci setelah model habis. Semua galat
+ * akhir tetap berupa pesan ramah untuk pengguna.
+ */
+async function callWithKeyAndModelFallback<T>(
+  keys: string[],
+  fn: (key: string, model: string) => Promise<T>,
+  options?: CallWithKeyAndModelOptions
+): Promise<{ result: T; modelUsed: string; keyUsed: string }> {
+  const perModelTimeoutMs = options?.perModelTimeoutMs ?? DEFAULT_TIMEOUT_MS;
+  let lastError: unknown;
+
+  for (let keyIndex = 0; keyIndex < keys.length; keyIndex++) {
+    const key = keys[keyIndex];
+    const hasNextKey = keyIndex < keys.length - 1;
+    for (let i = 0; i < GEMINI_MODEL_CHAIN.length; i++) {
+      const model = GEMINI_MODEL_CHAIN[i];
+      const isLastModel = i === GEMINI_MODEL_CHAIN.length - 1;
+      try {
+        const result = await withTimeout(fn(key, model), perModelTimeoutMs);
+        return { result, modelUsed: model, keyUsed: key };
+      } catch (err) {
+        lastError = err;
+        if (err instanceof Error && err.message === MSG_CANCELLED) throw err;
+
+        if (isAuthError(err)) {
+          if (hasNextKey) {
+            options?.onStatus?.(MSG_BUSY_RETRYING);
+            break;
+          }
+          throw toPlainError(err);
+        }
+        if (errorStatus(err) === 400) throw toPlainError(err);
+
+        if (isRetryableError(err)) {
+          if (isQuotaOrRateLimitError(err) && hasNextKey) {
+            options?.onStatus?.(MSG_BUSY_RETRYING);
+            break;
+          }
+          if (!isLastModel) {
+            options?.onStatus?.(MSG_BUSY_RETRYING);
+            continue;
+          }
+          if (hasNextKey) {
+            options?.onStatus?.(MSG_BUSY_RETRYING);
+            break;
+          }
+          throw new Error(MSG_BUSY_FINAL);
+        }
+
+        throw toPlainError(err);
+      }
+    }
+  }
+
+  throw toPlainError(lastError);
 }
 
 function createClient(apiKey: string): GoogleGenAI {
@@ -347,7 +478,12 @@ interface ScriptLike {
 export interface EvaluateRoleplayDirectParams {
   /** Kunci Gemini milik pengguna, misalnya dari pengaturan aplikasi. */
   apiKey?: string;
-  settings?: Pick<AppSettings, "geminiApiKey" | "fastModeAudioOnly" | "unitName" | "slaLimit">;
+  /** Beberapa kunci: otomatis berganti saat satu kunci bermasalah/habis. */
+  apiKeys?: string[];
+  settings?: Pick<
+    AppSettings,
+    "geminiApiKey" | "geminiApiKeys" | "fastModeAudioOnly" | "unitName" | "slaLimit"
+  >;
   media?: File | Blob | null;
   mediaName?: string;
   mediaMimeType?: string;
@@ -507,8 +643,11 @@ function normalizeEvaluation(raw: unknown, fallbackRole: string): EvaluationResu
 export async function evaluateRoleplayDirect(
   params: EvaluateRoleplayDirectParams
 ): Promise<EvaluationResult> {
-  const apiKey = resolveApiKey(params.apiKey, params.settings);
-  const ai = createClient(apiKey);
+  const apiKeys = resolveGeminiApiKeys({
+    apiKey: params.apiKey,
+    apiKeys: params.apiKeys,
+    settings: params.settings,
+  });
 
   const audioOnlyFastMode = Boolean(
     params.audioOnlyFastMode ??
@@ -572,92 +711,147 @@ export async function evaluateRoleplayDirect(
   type MediaPart =
     | { type: "video"; mime_type: string; data?: string; uri?: string }
     | { type: "audio"; mime_type: string; data?: string; uri?: string };
-  const inputContent: Array<TextPart | MediaPart> = [];
 
   // Rekaman selalu diunggah lewat penyimpanan berkas bila tersedia (termasuk
   // video besar), bukan ditempel sebagai data langsung, supaya tidak kena
   // batas ukuran data tempel. Data langsung hanya untuk berkas lain yang kecil.
-  let uploadedFileName: string | null = null;
   const isVideoOrAudio =
     mimeType.startsWith("video/") || mimeType.startsWith("audio/");
   // Semua video/audio diunggah lewat penyimpanan berkas (bukan data tempel),
   // terutama berkas besar di atas 4 MB.
   const useFileApi = Boolean(params.media && isVideoOrAudio);
+  const inlineBase64Data =
+    params.media && !useFileApi ? await blobToBase64(params.media) : undefined;
+  const perModelTimeoutMs = params.perModelTimeoutMs ?? EVALUATE_TIMEOUT_MS;
+  let lastError: unknown;
 
-  try {
-    if (params.media && useFileApi) {
-      const uploaded = await uploadMediaAndWaitReady(
-        ai,
-        params.media,
-        mediaName,
-        mimeType,
-        params.onStatus,
-        params.signal
-      );
-      uploadedFileName = uploaded.name || null;
-      if (mimeType.startsWith("audio/")) {
-        inputContent.push({ type: "audio", mime_type: mimeType, uri: uploaded.uri });
-      } else {
-        inputContent.push({ type: "video", mime_type: mimeType, uri: uploaded.uri });
-      }
-    } else if (params.media) {
-      const base64Data = await blobToBase64(params.media);
-      if (mimeType.startsWith("audio/")) {
-        inputContent.push({ type: "audio", mime_type: mimeType, data: base64Data });
-      } else if (mimeType.startsWith("video/")) {
-        inputContent.push({ type: "video", mime_type: mimeType, data: base64Data });
-      }
-    }
-    inputContent.push({ type: "text", text: dynamicPrompt });
+  for (let keyIndex = 0; keyIndex < apiKeys.length; keyIndex++) {
+    const key = apiKeys[keyIndex];
+    const hasNextKey = keyIndex < apiKeys.length - 1;
+    const ai = createClient(key);
+    let uploadedFileName: string | null = null;
+    const keyInputContent: Array<TextPart | MediaPart> = [];
 
-    if (params.signal?.aborted) throw new Error(MSG_CANCELLED);
-    params.onStatus?.("Sedang menilai roleplay...");
-
-    const { result } = await callWithModelFallback(
-      async (model) => {
-        if (params.signal?.aborted) throw new Error(MSG_CANCELLED);
-        const interaction = await ai.interactions.create({
-          model,
-          system_instruction: STATIC_EVALUATION_RULES,
-          input: inputContent,
-          store: false,
-          response_format: {
-            type: "text",
-            mime_type: "application/json",
-            schema: EVALUATION_SCHEMA,
-          },
-        });
-        const rawText = interaction.output_text?.trim();
-        if (!rawText) throw new RetryableError(MSG_EMPTY_RESULT);
-        try {
-          return normalizeEvaluation(JSON.parse(rawText), requestedRole);
-        } catch {
-          throw new RetryableError(MSG_EMPTY_RESULT);
-        }
-      },
-      {
-        perModelTimeoutMs: params.perModelTimeoutMs ?? EVALUATE_TIMEOUT_MS,
-        onStatus: params.onStatus,
-      }
-    );
-
-    return result;
-  } catch (err) {
-    if (params.signal?.aborted) throw new Error(MSG_CANCELLED);
-    throw err;
-  } finally {
-    // Pembersihan terbaik saja: jangan gagalkan penilaian bila gagal menghapus.
-    if (uploadedFileName) {
-      try {
-        await withTimeout(
-          ai.files.delete({ name: uploadedFileName }),
-          FILE_DELETE_TIMEOUT_MS
+    try {
+      if (params.media && useFileApi) {
+        const uploaded = await uploadMediaAndWaitReady(
+          ai,
+          params.media,
+          mediaName,
+          mimeType,
+          params.onStatus,
+          params.signal
         );
-      } catch {
-        // Abaikan: berkas akan kedaluwarsa sendiri di sisi layanan.
+        uploadedFileName = uploaded.name || null;
+        if (mimeType.startsWith("audio/")) {
+          keyInputContent.push({ type: "audio", mime_type: mimeType, uri: uploaded.uri });
+        } else {
+          keyInputContent.push({ type: "video", mime_type: mimeType, uri: uploaded.uri });
+        }
+      } else if (inlineBase64Data) {
+        if (mimeType.startsWith("audio/")) {
+          keyInputContent.push({ type: "audio", mime_type: mimeType, data: inlineBase64Data });
+        } else if (mimeType.startsWith("video/")) {
+          keyInputContent.push({ type: "video", mime_type: mimeType, data: inlineBase64Data });
+        }
+      }
+      keyInputContent.push({ type: "text", text: dynamicPrompt });
+
+      if (params.signal?.aborted) throw new Error(MSG_CANCELLED);
+      params.onStatus?.("Sedang menilai roleplay...");
+
+      for (let i = 0; i < GEMINI_MODEL_CHAIN.length; i++) {
+        const model = GEMINI_MODEL_CHAIN[i];
+        const isLastModel = i === GEMINI_MODEL_CHAIN.length - 1;
+        try {
+          const result = await withTimeout(
+            (async () => {
+              if (params.signal?.aborted) throw new Error(MSG_CANCELLED);
+              const interaction = await ai.interactions.create({
+                model,
+                system_instruction: STATIC_EVALUATION_RULES,
+                input: keyInputContent,
+                store: false,
+                response_format: {
+                  type: "text",
+                  mime_type: "application/json",
+                  schema: EVALUATION_SCHEMA,
+                },
+              });
+              const rawText = interaction.output_text?.trim();
+              if (!rawText) throw new RetryableError(MSG_EMPTY_RESULT);
+              try {
+                return normalizeEvaluation(JSON.parse(rawText), requestedRole);
+              } catch {
+                throw new RetryableError(MSG_EMPTY_RESULT);
+              }
+            })(),
+            perModelTimeoutMs
+          );
+          return result;
+        } catch (err) {
+          lastError = err;
+          if (params.signal?.aborted || (err instanceof Error && err.message === MSG_CANCELLED)) {
+            throw new Error(MSG_CANCELLED);
+          }
+
+          if (isAuthError(err)) {
+            if (hasNextKey) {
+              params.onStatus?.(MSG_BUSY_RETRYING);
+              break;
+            }
+            throw toPlainError(err);
+          }
+          if (errorStatus(err) === 400) throw toPlainError(err);
+
+          if (isRetryableError(err)) {
+            if (isQuotaOrRateLimitError(err) && hasNextKey) {
+              params.onStatus?.(MSG_BUSY_RETRYING);
+              break;
+            }
+            if (!isLastModel) {
+              params.onStatus?.(MSG_BUSY_RETRYING);
+              continue;
+            }
+            if (hasNextKey) {
+              params.onStatus?.(MSG_BUSY_RETRYING);
+              break;
+            }
+            throw new Error(MSG_BUSY_FINAL);
+          }
+
+          throw toPlainError(err);
+        }
+      }
+    } catch (err) {
+      lastError = err;
+      if (params.signal?.aborted || (err instanceof Error && err.message === MSG_CANCELLED)) {
+        throw new Error(MSG_CANCELLED);
+      }
+      const message = err instanceof Error ? err.message : "";
+      const canRotateAfterUploadError =
+        hasNextKey && (message === MSG_KEY_INVALID || message === MSG_BUSY_FINAL);
+      if (canRotateAfterUploadError) {
+        params.onStatus?.(MSG_BUSY_RETRYING);
+        continue;
+      }
+      throw err;
+    } finally {
+      // Pembersihan terbaik saja: jangan gagalkan penilaian bila gagal menghapus.
+      if (uploadedFileName) {
+        try {
+          await withTimeout(
+            ai.files.delete({ name: uploadedFileName }),
+            FILE_DELETE_TIMEOUT_MS
+          );
+        } catch {
+          // Abaikan: berkas akan kedaluwarsa sendiri di sisi layanan.
+        }
       }
     }
   }
+
+  throw toPlainError(lastError);
 }
 
 // ---------------------------------------------------------------------------
@@ -666,7 +860,9 @@ export async function evaluateRoleplayDirect(
 
 export interface FollowUpDirectParams {
   apiKey?: string;
-  settings?: Pick<AppSettings, "geminiApiKey">;
+  /** Beberapa kunci: otomatis berganti saat satu kunci bermasalah/habis. */
+  apiKeys?: string[];
+  settings?: Pick<AppSettings, "geminiApiKey" | "geminiApiKeys">;
   session?: Pick<EvaluationSession, "evaluation"> | { evaluation: EvaluationResult };
   evaluation?: EvaluationResult;
   question: string;
@@ -684,8 +880,11 @@ Jangan mengarang informasi di luar data penilaian dan skrip yang diberikan setel
 export async function followUpDirect(
   params: FollowUpDirectParams
 ): Promise<string> {
-  const apiKey = resolveApiKey(params.apiKey, params.settings);
-  const ai = createClient(apiKey);
+  const apiKeys = resolveGeminiApiKeys({
+    apiKey: params.apiKey,
+    apiKeys: params.apiKeys,
+    settings: params.settings,
+  });
 
   const question = (params.question ?? "").trim();
   if (!question) throw new Error("Pertanyaan tidak boleh kosong.");
@@ -714,8 +913,10 @@ export async function followUpDirect(
 
   params.onStatus?.("Mencari jawaban dari hasil penilaian...");
 
-  const { result } = await callWithModelFallback(
-    async (model) => {
+  const { result } = await callWithKeyAndModelFallback(
+    apiKeys,
+    async (key, model) => {
+      const ai = createClient(key);
       const interaction = await ai.interactions.create({
         model,
         system_instruction: STATIC_FOLLOW_UP_RULES,
@@ -740,11 +941,15 @@ export async function followUpDirect(
 // ---------------------------------------------------------------------------
 
 export interface FollowUpWithOpenRouterParams {
-  apiKey: string;
+  apiKey?: string;
+  /** Beberapa kunci: otomatis berganti saat satu kunci bermasalah/habis. */
+  apiKeys?: string[];
+  settings?: Pick<AppSettings, "openRouterApiKey" | "openRouterApiKeys">;
   session: Pick<EvaluationSession, "evaluation"> | { evaluation: EvaluationResult };
   scripts: ScriptLike[];
   question: string;
   signal?: AbortSignal;
+  onStatus?: (message: string) => void;
   /** Alias opsional agar mudah dipakai pemanggil yang memakai nama lama. */
   evaluation?: EvaluationResult;
   activeScripts?: ScriptLike[];
@@ -753,16 +958,18 @@ export interface FollowUpWithOpenRouterParams {
 /**
  * Menjawab pertanyaan lanjutan lewat OpenRouter dengan model
  * nvidia/nemotron-3.5-lightning:free, terbatas pada sesi penilaian aktif
- * dan skrip aktif yang diberikan. Bila layanan tambahan gagal (batas
- * pemakaian, kunci bermasalah, atau gangguan sambungan), fungsi ini
- * melempar galat berbahasa Indonesia yang jelas supaya pemanggil dapat
- * beralih ke Gemini.
+ * dan skrip aktif yang diberikan. Jika beberapa kunci diisi, otomatis
+ * berganti ke kunci berikutnya saat terjadi gangguan batas pemakaian,
+ * layanan sibuk, atau kunci tidak valid.
  */
 export async function followUpWithOpenRouter(
   params: FollowUpWithOpenRouterParams
 ): Promise<string> {
-  const apiKey = (params.apiKey ?? "").trim();
-  if (!apiKey) throw new Error(MSG_OPENROUTER_KEY_REQUIRED);
+  const apiKeys = resolveOpenRouterApiKeys({
+    apiKey: params.apiKey,
+    apiKeys: params.apiKeys,
+    settings: params.settings,
+  });
 
   const question = (params.question ?? "").trim();
   if (!question) throw new Error("Pertanyaan tidak boleh kosong.");
@@ -790,95 +997,121 @@ export async function followUpWithOpenRouter(
     question,
   ].join("\n");
 
-  // Gabungkan sinyal pemanggil dengan batas waktu agar tidak menggantung.
-  const controller = new AbortController();
-  let timedOut = false;
-  const onOuterAbort = () => controller.abort();
-  if (params.signal) {
-    if (params.signal.aborted) controller.abort();
-    else params.signal.addEventListener("abort", onOuterAbort, { once: true });
-  }
-  const timer = setTimeout(() => {
-    timedOut = true;
-    controller.abort();
-  }, FOLLOW_UP_TIMEOUT_MS);
+  let lastError: Error = new Error(MSG_OPENROUTER_NETWORK);
 
-  try {
-    let response: Response;
-    try {
-      response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          model: OPENROUTER_NEMOTRON_MODEL,
-          messages: [
-            { role: "system", content: STATIC_FOLLOW_UP_RULES },
-            { role: "user", content: contextPrompt },
-          ],
-        }),
-        signal: controller.signal,
-      });
-    } catch (err) {
-      if (params.signal?.aborted) throw new Error(MSG_CANCELLED);
-      if (timedOut) throw new Error(MSG_OPENROUTER_RATE_LIMIT);
-      const networkError = new Error(MSG_OPENROUTER_NETWORK);
-      (networkError as { cause?: unknown }).cause = err;
-      throw networkError;
+  for (let keyIndex = 0; keyIndex < apiKeys.length; keyIndex++) {
+    const apiKey = apiKeys[keyIndex];
+    const hasNextKey = keyIndex < apiKeys.length - 1;
+
+    // Gabungkan sinyal pemanggil dengan batas waktu agar tidak menggantung.
+    const controller = new AbortController();
+    let timedOut = false;
+    const onOuterAbort = () => controller.abort();
+    if (params.signal) {
+      if (params.signal.aborted) controller.abort();
+      else params.signal.addEventListener("abort", onOuterAbort, { once: true });
     }
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, FOLLOW_UP_TIMEOUT_MS);
 
-    if (!response.ok) {
-      // Badan tanggapan hanya untuk diagnosis internal; pesan ke pengguna
-      // selalu jelas dalam Bahasa Indonesia agar pemanggil bisa beralih.
+    try {
+      let response: Response;
       try {
-        await response.text();
+        response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            model: OPENROUTER_NEMOTRON_MODEL,
+            messages: [
+              { role: "system", content: STATIC_FOLLOW_UP_RULES },
+              { role: "user", content: contextPrompt },
+            ],
+          }),
+          signal: controller.signal,
+        });
+      } catch (err) {
+        if (params.signal?.aborted) throw new Error(MSG_CANCELLED);
+        if (timedOut) {
+          lastError = new Error(MSG_OPENROUTER_RATE_LIMIT);
+          if (hasNextKey) {
+            params.onStatus?.(MSG_BUSY_RETRYING);
+            continue;
+          }
+          throw lastError;
+        }
+        const networkError = new Error(MSG_OPENROUTER_NETWORK);
+        (networkError as { cause?: unknown }).cause = err;
+        throw networkError;
+      }
+
+      if (!response.ok) {
+        // Badan tanggapan hanya untuk diagnosis internal; pesan ke pengguna
+        // selalu jelas dalam Bahasa Indonesia agar pemanggil bisa beralih.
+        try {
+          await response.text();
+        } catch {
+          // Abaikan: status HTTP sudah cukup sebagai penanda kegagalan.
+        }
+        if (response.status === 401 || response.status === 403) {
+          lastError = new Error(MSG_OPENROUTER_KEY_INVALID);
+          if (hasNextKey) {
+            params.onStatus?.(MSG_BUSY_RETRYING);
+            continue;
+          }
+          throw lastError;
+        }
+        if (
+          response.status === 429 ||
+          response.status === 500 ||
+          response.status === 502 ||
+          response.status === 503 ||
+          response.status === 504
+        ) {
+          lastError = new Error(MSG_OPENROUTER_RATE_LIMIT);
+          if (hasNextKey) {
+            params.onStatus?.(MSG_BUSY_RETRYING);
+            continue;
+          }
+          throw lastError;
+        }
+        throw new Error(MSG_OPENROUTER_NETWORK);
+      }
+
+      let data: {
+        choices?: Array<{
+          message?: {
+            content?: string | Array<{ type?: string; text?: string }>;
+          };
+        }>;
+      };
+      try {
+        data = (await response.json()) as typeof data;
       } catch {
-        // Abaikan: status HTTP sudah cukup sebagai penanda kegagalan.
+        throw new Error(MSG_OPENROUTER_EMPTY);
       }
-      if (response.status === 401 || response.status === 403) {
-        throw new Error(MSG_OPENROUTER_KEY_INVALID);
-      }
-      if (
-        response.status === 429 ||
-        response.status === 500 ||
-        response.status === 502 ||
-        response.status === 503 ||
-        response.status === 504
-      ) {
-        throw new Error(MSG_OPENROUTER_RATE_LIMIT);
-      }
-      throw new Error(MSG_OPENROUTER_NETWORK);
-    }
 
-    let data: {
-      choices?: Array<{
-        message?: {
-          content?: string | Array<{ type?: string; text?: string }>;
-        };
-      }>;
-    };
-    try {
-      data = (await response.json()) as typeof data;
-    } catch {
-      throw new Error(MSG_OPENROUTER_EMPTY);
+      const content = data.choices?.[0]?.message?.content;
+      const answer =
+        typeof content === "string"
+          ? content.trim()
+          : Array.isArray(content)
+            ? content
+                .map((part) => (typeof part?.text === "string" ? part.text : ""))
+                .join("")
+                .trim()
+            : "";
+      if (!answer) throw new Error(MSG_OPENROUTER_EMPTY);
+      return answer;
+    } finally {
+      clearTimeout(timer);
+      if (params.signal) params.signal.removeEventListener("abort", onOuterAbort);
     }
-
-    const content = data.choices?.[0]?.message?.content;
-    const answer =
-      typeof content === "string"
-        ? content.trim()
-        : Array.isArray(content)
-          ? content
-              .map((part) => (typeof part?.text === "string" ? part.text : ""))
-              .join("")
-              .trim()
-          : "";
-    if (!answer) throw new Error(MSG_OPENROUTER_EMPTY);
-    return answer;
-  } finally {
-    clearTimeout(timer);
-    if (params.signal) params.signal.removeEventListener("abort", onOuterAbort);
   }
+
+  throw lastError;
 }
