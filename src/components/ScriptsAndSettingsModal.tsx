@@ -54,6 +54,7 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
   const [dragging, setDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [duplicateNotice, setDuplicateNotice] = useState<string | null>(null);
   const [previewScript, setPreviewScript] = useState<ScriptFile | null>(null);
   const [confirmClearScripts, setConfirmClearScripts] = useState(false);
   const [confirmClearHistory, setConfirmClearHistory] = useState(false);
@@ -73,12 +74,28 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
     if (files.length === 0) return;
 
     setUploadError(null);
+    setDuplicateNotice(null);
     setUploading(true);
 
     const added: ScriptFile[] = [];
     const errors: string[] = [];
+    let skippedDuplicates = 0;
+
+    const duplicateKey = (name: string, size: string) =>
+      `${name.trim().toLowerCase()}|${size}`;
+    const seenKeys = new Set(
+      scripts
+        .filter((s) => s.active)
+        .map((s) => duplicateKey(s.name, s.sizeLabel)),
+    );
 
     for (const file of files) {
+      const key = duplicateKey(file.name, formatBytes(file.size));
+      if (seenKeys.has(key)) {
+        skippedDuplicates += 1;
+        continue;
+      }
+      seenKeys.add(key);
       try {
         const content = await extractScriptText(file);
         added.push({
@@ -103,6 +120,11 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
     }
     if (errors.length > 0) {
       setUploadError(errors.join(" "));
+    }
+    if (skippedDuplicates > 0) {
+      setDuplicateNotice(
+        `${skippedDuplicates} file dilewati karena sudah ada di daftar.`,
+      );
     }
     setUploading(false);
   };
@@ -278,6 +300,15 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                     </span>
                   </div>
                 </button>
+
+                {duplicateNotice && (
+                  <div
+                    role="status"
+                    className="px-3 py-2 rounded-[10px] bg-warning-tint border border-warning/20 text-on-warning-tint text-[13px] leading-[18px]"
+                  >
+                    {duplicateNotice}
+                  </div>
+                )}
 
                 {uploadError && (
                   <div
