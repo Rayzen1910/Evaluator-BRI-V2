@@ -1224,7 +1224,7 @@ export async function followUpWithFreeAi(
     try {
       let response: Response;
       try {
-        response = await fetch("https://www.freeai.com/api/v1/chat/completions", {
+        response = await fetch("/api/freeai?action=chat", {
           method: "POST",
           headers: {
             Authorization: `Bearer ${apiKey}`,
@@ -1361,7 +1361,7 @@ async function testSingleApiKey(
       url = "https://openrouter.ai/api/v1/auth/key";
       headers.Authorization = `Bearer ${key}`;
     } else {
-      url = "https://www.freeai.com/api/v1/models";
+      url = "/api/freeai?action=models";
       headers.Authorization = `Bearer ${key}`;
     }
 
