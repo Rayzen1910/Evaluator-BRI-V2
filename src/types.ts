@@ -73,6 +73,8 @@ export interface AppSettings {
   geminiApiKeys?: string[];
   openRouterApiKey?: string;
   openRouterApiKeys?: string[];
+  freeAiApiKey?: string;
+  freeAiApiKeys?: string[];
   keepScreenAwake?: boolean;
   unitName: string;
   slaLimit: string;

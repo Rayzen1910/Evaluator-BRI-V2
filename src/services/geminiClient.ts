@@ -55,6 +55,17 @@ const MSG_OPENROUTER_NETWORK =
 const MSG_OPENROUTER_EMPTY =
   "Maaf, jawaban dari layanan tambahan belum berhasil didapatkan. Silakan coba lagi.";
 export const OPENROUTER_NEMOTRON_MODEL = "nvidia/nemotron-3.5-lightning:free";
+const MSG_FREEAI_KEY_REQUIRED =
+  "Kunci FreeAI belum diisi. Silakan isi dulu di Pengaturan, lalu coba lagi.";
+const MSG_FREEAI_KEY_INVALID =
+  "Kunci FreeAI yang dipakai belum dapat digunakan. Silakan periksa kembali kunci di Pengaturan, lalu coba lagi.";
+const MSG_FREEAI_RATE_LIMIT =
+  "Layanan cadangan sedang ramai atau sudah mencapai batas pemakaian. Silakan coba lagi dengan cara lain.";
+const MSG_FREEAI_NETWORK =
+  "Maaf, sambungan ke layanan cadangan mengalami gangguan. Silakan coba lagi sebentar lagi.";
+const MSG_FREEAI_EMPTY =
+  "Maaf, jawaban dari layanan cadangan belum berhasil didapatkan. Silakan coba lagi.";
+export const FREEAI_MODEL = "auto/coding:free";
 
 const DEFAULT_TIMEOUT_MS = 120_000;
 const EVALUATE_TIMEOUT_MS = 240_000;
@@ -259,6 +270,21 @@ function resolveOpenRouterApiKeys(params: {
     params.settings?.openRouterApiKey
   );
   if (keys.length === 0) throw new Error(MSG_OPENROUTER_KEY_REQUIRED);
+  return keys;
+}
+
+function resolveFreeAiApiKeys(params: {
+  apiKey?: string;
+  apiKeys?: string[];
+  settings?: Pick<AppSettings, "freeAiApiKey" | "freeAiApiKeys">;
+}): string[] {
+  const keys = dedupeKeys(
+    params.apiKeys,
+    params.apiKey,
+    params.settings?.freeAiApiKeys,
+    params.settings?.freeAiApiKey
+  );
+  if (keys.length === 0) throw new Error(MSG_FREEAI_KEY_REQUIRED);
   return keys;
 }
 
@@ -1106,6 +1132,185 @@ export async function followUpWithOpenRouter(
                 .trim()
             : "";
       if (!answer) throw new Error(MSG_OPENROUTER_EMPTY);
+      return answer;
+    } finally {
+      clearTimeout(timer);
+      if (params.signal) params.signal.removeEventListener("abort", onOuterAbort);
+    }
+  }
+
+  throw lastError;
+}
+
+// ---------------------------------------------------------------------------
+// Pertanyaan lanjutan lewat FreeAI (cadangan kedua setelah OpenRouter)
+// ---------------------------------------------------------------------------
+
+export interface FollowUpWithFreeAiParams {
+  apiKey?: string;
+  /** Beberapa kunci: otomatis berganti saat satu kunci bermasalah/habis. */
+  apiKeys?: string[];
+  settings?: Pick<AppSettings, "freeAiApiKey" | "freeAiApiKeys">;
+  session: Pick<EvaluationSession, "evaluation"> | { evaluation: EvaluationResult };
+  scripts: ScriptLike[];
+  question: string;
+  signal?: AbortSignal;
+  onStatus?: (message: string) => void;
+  /** Alias opsional agar mudah dipakai pemanggil yang memakai nama lama. */
+  evaluation?: EvaluationResult;
+  activeScripts?: ScriptLike[];
+}
+
+/**
+ * Menjawab pertanyaan lanjutan lewat FreeAI (https://www.freeai.com) dengan
+ * model auto/coding:free sebagai cadangan kedua setelah OpenRouter sebelum
+ * beralih ke Gemini. Jika beberapa kunci diisi, otomatis berganti ke kunci
+ * berikutnya saat terjadi batas pemakaian, layanan sibuk, atau kunci tidak
+ * valid.
+ */
+export async function followUpWithFreeAi(
+  params: FollowUpWithFreeAiParams
+): Promise<string> {
+  const apiKeys = resolveFreeAiApiKeys({
+    apiKey: params.apiKey,
+    apiKeys: params.apiKeys,
+    settings: params.settings,
+  });
+
+  const question = (params.question ?? "").trim();
+  if (!question) throw new Error("Pertanyaan tidak boleh kosong.");
+  const evaluation = params.evaluation ?? params.session?.evaluation;
+  if (!evaluation) throw new Error("Data hasil penilaian tidak ditemukan.");
+
+  if (params.signal?.aborted) throw new Error(MSG_CANCELLED);
+
+  const scripts = (params.scripts ?? params.activeScripts ?? []).slice(0, 5);
+  const scriptsContext =
+    scripts.length > 0
+      ? scripts
+          .map((s) => `- ${s.name}: ${String(s.content ?? "").slice(0, 2000)}`)
+          .join("\n")
+      : "Tidak ada skrip tambahan.";
+
+  const contextPrompt = [
+    `=== DATA HASIL PENILAIAN ===`,
+    JSON.stringify(evaluation, null, 2),
+    ``,
+    `=== RINGKASAN SKRIP AKTIF ===`,
+    scriptsContext,
+    ``,
+    `=== PERTANYAAN PENILAI ===`,
+    question,
+  ].join("\n");
+
+  let lastError: Error = new Error(MSG_FREEAI_NETWORK);
+
+  for (let keyIndex = 0; keyIndex < apiKeys.length; keyIndex++) {
+    const apiKey = apiKeys[keyIndex];
+    const hasNextKey = keyIndex < apiKeys.length - 1;
+
+    const controller = new AbortController();
+    let timedOut = false;
+    const onOuterAbort = () => controller.abort();
+    if (params.signal) {
+      if (params.signal.aborted) controller.abort();
+      else params.signal.addEventListener("abort", onOuterAbort, { once: true });
+    }
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, FOLLOW_UP_TIMEOUT_MS);
+
+    try {
+      let response: Response;
+      try {
+        response = await fetch("https://www.freeai.com/api/v1/chat/completions", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            model: FREEAI_MODEL,
+            messages: [
+              { role: "system", content: STATIC_FOLLOW_UP_RULES },
+              { role: "user", content: contextPrompt },
+            ],
+          }),
+          signal: controller.signal,
+        });
+      } catch (err) {
+        if (params.signal?.aborted) throw new Error(MSG_CANCELLED);
+        if (timedOut) {
+          lastError = new Error(MSG_FREEAI_RATE_LIMIT);
+          if (hasNextKey) {
+            params.onStatus?.(MSG_BUSY_RETRYING);
+            continue;
+          }
+          throw lastError;
+        }
+        const networkError = new Error(MSG_FREEAI_NETWORK);
+        (networkError as { cause?: unknown }).cause = err;
+        throw networkError;
+      }
+
+      if (!response.ok) {
+        let errorBody = "";
+        try {
+          errorBody = await response.text();
+        } catch {
+          // Abaikan: status HTTP sudah cukup sebagai penanda kegagalan.
+        }
+        if (response.status === 401 || response.status === 403) {
+          lastError = new Error(MSG_FREEAI_KEY_INVALID);
+          if (hasNextKey) {
+            params.onStatus?.(MSG_BUSY_RETRYING);
+            continue;
+          }
+          throw lastError;
+        }
+        if (
+          response.status === 429 ||
+          response.status === 500 ||
+          response.status === 502 ||
+          response.status === 503 ||
+          response.status === 504 ||
+          /rate.?limit|too many requests|quota|resource_exhausted/i.test(errorBody)
+        ) {
+          lastError = new Error(MSG_FREEAI_RATE_LIMIT);
+          if (hasNextKey) {
+            params.onStatus?.(MSG_BUSY_RETRYING);
+            continue;
+          }
+          throw lastError;
+        }
+        throw new Error(MSG_FREEAI_NETWORK);
+      }
+
+      let data: {
+        choices?: Array<{
+          message?: {
+            content?: string | Array<{ type?: string; text?: string }>;
+          };
+        }>;
+      };
+      try {
+        data = (await response.json()) as typeof data;
+      } catch {
+        throw new Error(MSG_FREEAI_EMPTY);
+      }
+
+      const content = data.choices?.[0]?.message?.content;
+      const answer =
+        typeof content === "string"
+          ? content.trim()
+          : Array.isArray(content)
+            ? content
+                .map((part) => (typeof part?.text === "string" ? part.text : ""))
+                .join("")
+                .trim()
+            : "";
+      if (!answer) throw new Error(MSG_FREEAI_EMPTY);
       return answer;
     } finally {
       clearTimeout(timer);
