@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
+  ChevronRight,
   CloudUpload,
   Database,
   Eye,
@@ -8,9 +9,11 @@ import {
   FileText,
   KeyRound,
   Loader2,
+  Moon,
   RefreshCw,
   SlidersHorizontal,
   Sparkles,
+  Sun,
   Trash2,
   X,
 } from "lucide-react";
@@ -91,6 +94,12 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
 
   const [subCategory, setSubCategory] =
     useState<Exclude<SettingsCategory, "skrip">>("umum");
+  const [mobileView, setMobileView] = useState<"menu" | "detail">("menu");
+  const [isMobileMd, setIsMobileMd] = useState<boolean>(() =>
+    typeof window !== "undefined"
+      ? window.matchMedia("(max-width: 767px)").matches
+      : false
+  );
   const category: SettingsCategory =
     activeTab === "skrip" ? "skrip" : subCategory;
   const [historyCount, setHistoryCount] = useState<number>(0);
@@ -134,7 +143,16 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
   const currentTheme = settings.theme ?? "light";
   const currentShortcut = settings.sendShortcut ?? "enter";
 
+  useEffect(() => {
+    const query = window.matchMedia("(max-width: 767px)");
+    const update = () => setIsMobileMd(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+
   const handleSelectCategory = (next: SettingsCategory) => {
+    setMobileView("detail");
     setPreviewScript(null);
     setConfirmClearScripts(false);
     setConfirmClearHistory(false);
@@ -249,6 +267,7 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
 
   useEffect(() => {
     if (open) {
+      setMobileView(activeTab === "skrip" ? "detail" : "menu");
       if (activeTab !== "skrip") {
         setSubCategory("umum");
       }
@@ -271,7 +290,7 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
     if (open && bodyRef.current) {
       bodyRef.current.scrollTop = 0;
     }
-  }, [open, category]);
+  }, [open, category, mobileView]);
 
   if (!open) return null;
 
@@ -379,12 +398,43 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
     data: "Data & Riwayat",
   };
 
+  const isMobileMenu = isMobileMd && mobileView === "menu";
+
+  const renderMobileRow = (id: SettingsCategory) => {
+    const item = navItems.find((navItem) => navItem.id === id);
+    if (!item) return null;
+    return (
+      <button
+        key={item.id}
+        type="button"
+        onClick={() => handleSelectCategory(item.id)}
+        className="flex w-full min-h-[56px] items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-[var(--bg-surface-muted,theme(colors.light-surface-subtle))]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-inset"
+      >
+        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] bg-primary-tint text-primary">
+          {item.icon}
+        </span>
+        <span className="min-w-0 flex-1 text-[14.5px] leading-[20px] font-medium text-[var(--text-primary,theme(colors.light-on-surface))]">
+          {item.label}
+        </span>
+        {typeof item.badge === "number" && (
+          <span className="inline-flex min-w-[20px] shrink-0 items-center justify-center rounded-full bg-[var(--bg-surface-muted,theme(colors.light-border))] px-1.5 py-0.5 text-[11px] leading-[14px] font-semibold tabular-nums text-[var(--text-secondary,theme(colors.light-on-surface-muted))]">
+            {item.badge}
+          </span>
+        )}
+        <ChevronRight
+          className="h-5 w-5 shrink-0 text-[var(--text-secondary,theme(colors.light-on-surface-muted))]"
+          aria-hidden="true"
+        />
+      </button>
+    );
+  };
+
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-labelledby="modal-title"
-      className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-6"
+      className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[2px] flex items-center justify-center p-0 md:p-6"
       onClick={(e) => {
         if (e.target === e.currentTarget) {
           setPreviewScript(null);
@@ -392,9 +442,33 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
         }
       }}
     >
-      <section className="w-full max-w-4xl h-[90vh] sm:h-[600px] max-h-[90vh] bg-[var(--bg-surface,theme(colors.light-surface))] border border-[var(--border-subtle,theme(colors.light-border))] rounded-[16px] shadow-[0_20px_50px_rgba(15,23,42,0.20)] overflow-hidden flex flex-col">
+      <section className="inset-0 w-full h-[100dvh] max-h-[100dvh] bg-[var(--bg-surface,theme(colors.light-surface))] rounded-none shadow-[0_20px_50px_rgba(15,23,42,0.20)] overflow-hidden flex flex-col md:inset-auto md:max-w-4xl md:h-[600px] md:max-h-[90vh] md:border md:border-[var(--border-subtle,theme(colors.light-border))] md:rounded-[16px]">
+        {/* Mobile Header */}
+        <header className="sticky top-0 z-20 flex shrink-0 items-center gap-2 border-b border-[var(--border-subtle,theme(colors.light-border))] bg-[var(--bg-surface,theme(colors.light-surface))] px-3 py-3 md:hidden">
+          <button
+            type="button"
+            onClick={() => {
+              if (mobileView === "detail") {
+                setPreviewScript(null);
+                setMobileView("menu");
+              } else {
+                setPreviewScript(null);
+                onClose();
+              }
+            }}
+            aria-label={mobileView === "detail" ? "Kembali ke daftar pengaturan" : "Tutup jendela"}
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[var(--text-primary,theme(colors.light-on-surface))] transition-colors hover:bg-[var(--bg-surface-muted,theme(colors.light-surface-subtle))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+          >
+            <ArrowLeft className="h-5 w-5" aria-hidden="true" />
+          </button>
+          <h1 className="min-w-0 flex-1 text-center font-title text-[16px] leading-[24px] font-semibold tracking-[-0.15px] text-[var(--text-primary,theme(colors.light-on-surface))]">
+            {mobileView === "menu" ? "Pengaturan" : categoryTitle[category]}
+          </h1>
+          <span className="h-11 w-11 shrink-0" aria-hidden="true" />
+        </header>
+
         {/* Modal Header */}
-        <header className="px-5 sm:px-6 py-4 border-b border-[var(--border-subtle,theme(colors.light-border))] flex items-center justify-between gap-3 shrink-0 bg-[var(--bg-surface,theme(colors.light-surface))]">
+        <header className="hidden px-5 sm:px-6 py-4 border-b border-[var(--border-subtle,theme(colors.light-border))] md:flex items-center justify-between gap-3 shrink-0 bg-[var(--bg-surface,theme(colors.light-surface))]">
           <h1
             id="modal-title"
             className="font-title text-[16px] leading-[24px] font-semibold tracking-[-0.15px] text-[var(--text-primary,theme(colors.light-on-surface))]"
@@ -419,7 +493,7 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
           {/* Left Category Sidebar */}
           <nav
             aria-label="Kategori pengaturan"
-            className="sm:w-[220px] shrink-0 bg-[var(--bg-sidebar,theme(colors.light-surface-subtle))] border-b sm:border-b-0 sm:border-r border-[var(--border-subtle,theme(colors.light-border))] p-2 sm:p-3 flex sm:flex-col gap-1 overflow-x-auto sm:overflow-y-auto"
+            className="hidden sm:w-[220px] shrink-0 bg-[var(--bg-sidebar,theme(colors.light-surface-subtle))] border-b sm:border-b-0 sm:border-r border-[var(--border-subtle,theme(colors.light-border))] p-2 sm:p-3 md:flex sm:flex-col gap-1 overflow-x-auto sm:overflow-y-auto"
           >
             {navItems.map((item) => {
               const isSelected = category === item.id;
@@ -458,14 +532,80 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
           {/* Right Scrollable Panel */}
           <div
             ref={bodyRef}
-            className="flex-1 min-w-0 overflow-y-auto px-5 sm:px-6 py-5 bg-[var(--bg-surface,theme(colors.light-surface))]"
+            className="flex-1 min-w-0 overflow-y-auto px-4 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] bg-[var(--bg-surface,theme(colors.light-surface))] md:px-6 md:py-5"
           >
-            <h2 className="font-title text-[16px] leading-[24px] font-semibold text-[var(--text-primary,theme(colors.light-on-surface))] mb-4">
-              {categoryTitle[category]}
-            </h2>
+            {!isMobileMenu && (
+              <h2 className="font-title text-[16px] leading-[24px] font-semibold text-[var(--text-primary,theme(colors.light-on-surface))] mb-4 max-md:hidden">
+                {categoryTitle[category]}
+              </h2>
+            )}
+
+            {isMobileMenu && (
+              <div className="flex flex-col gap-5">
+                <div className="overflow-hidden rounded-2xl border border-[var(--border-subtle,theme(colors.light-border))] bg-[var(--bg-surface,theme(colors.light-surface))] divide-y divide-[var(--border-subtle,theme(colors.light-border))]">
+                  {renderMobileRow("skrip")}
+                  {renderMobileRow("kunci")}
+                </div>
+
+                <div className="flex flex-col gap-2">
+                  <h3 className="px-1 text-[12px] leading-[16px] font-semibold tracking-wide text-[var(--text-secondary,theme(colors.light-on-surface-muted))]">
+                    Preferensi
+                  </h3>
+                  <div className="overflow-hidden rounded-2xl border border-[var(--border-subtle,theme(colors.light-border))] bg-[var(--bg-surface,theme(colors.light-surface))] divide-y divide-[var(--border-subtle,theme(colors.light-border))]">
+                    {renderMobileRow("umum")}
+                    {renderMobileRow("data")}
+
+                    <div className="flex min-h-[56px] flex-col gap-3 px-4 py-3">
+                      <div className="flex items-center gap-3">
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] bg-primary-tint text-primary">
+                          {currentTheme === "light" ? (
+                            <Sun className="h-[17px] w-[17px]" aria-hidden="true" />
+                          ) : (
+                            <Moon className="h-[17px] w-[17px]" aria-hidden="true" />
+                          )}
+                        </span>
+                        <span className="flex-1 text-[14.5px] leading-[20px] font-medium text-[var(--text-primary,theme(colors.light-on-surface))]">
+                          Tampilan
+                        </span>
+                      </div>
+                      <div
+                        role="group"
+                        aria-label="Pilihan tampilan"
+                        className="inline-flex w-full gap-1 rounded-[10px] border border-[var(--border-subtle,theme(colors.light-border))] bg-[var(--bg-surface-muted,theme(colors.light-background))] p-1"
+                      >
+                        <button
+                          type="button"
+                          aria-pressed={currentTheme === "light"}
+                          onClick={() => onUpdateSettings({ theme: "light" })}
+                          className={`max-sm:min-h-[44px] flex-1 whitespace-nowrap rounded-[7px] px-3 py-1.5 text-[12.5px] leading-[16px] font-medium transition-colors ${
+                            currentTheme === "light"
+                              ? "bg-[var(--bg-surface,theme(colors.light-surface))] text-primary shadow-sm"
+                              : "text-[var(--text-secondary,theme(colors.light-on-surface-muted))] hover:text-[var(--text-primary,theme(colors.light-on-surface))]"
+                          }`}
+                        >
+                          Terang Lembut
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={currentTheme === "dark"}
+                          onClick={() => onUpdateSettings({ theme: "dark" })}
+                          className={`max-sm:min-h-[44px] flex-1 whitespace-nowrap rounded-[7px] px-3 py-1.5 text-[12.5px] leading-[16px] font-medium transition-colors ${
+                            currentTheme === "dark"
+                              ? "bg-[var(--bg-surface,theme(colors.light-surface))] text-primary shadow-sm"
+                              : "text-[var(--text-secondary,theme(colors.light-on-surface-muted))] hover:text-[var(--text-primary,theme(colors.light-on-surface))]"
+                          }`}
+                        >
+                          Gelap
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
 
             {/* 1. UMUM */}
-            {category === "umum" && (
+            {category === "umum" && !isMobileMenu && (
               <div className="flex flex-col gap-5">
                 {/* Penilaian Otomatis Info Box */}
                 <div className="bg-[var(--bg-surface-muted,theme(colors.light-surface-subtle))] border border-[var(--border-subtle,theme(colors.light-border))] rounded-[12px] p-4 flex items-start gap-3">
@@ -668,7 +808,7 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
             )}
 
             {/* 2. SKRIP AKTIF */}
-            {category === "skrip" &&
+            {category === "skrip" && !isMobileMenu &&
               (previewScript ? (
                 <div className="flex flex-col gap-3">
                   <div className="flex items-center justify-between gap-3">
@@ -777,7 +917,7 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                         File Aktif ({activeScriptCount})
                       </h3>
                       {scripts.length > 0 && (
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 max-sm:flex-col max-sm:items-stretch">
                           {confirmClearScripts ? (
                             <>
                               <button
@@ -895,7 +1035,7 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
               ))}
 
             {/* 3. KUNCI & KONEKSI */}
-            {category === "kunci" && (
+            {category === "kunci" && !isMobileMenu && (
               <div className="flex flex-col gap-6">
                 {/* Status Semua Kunci */}
                 <div className="flex flex-col gap-2">
@@ -943,7 +1083,7 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                       type="button"
                       disabled={testingKeys || totalSavedKeys === 0}
                       onClick={() => void handleTestAllKeys()}
-                      className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-[10px] bg-[var(--bg-surface,theme(colors.light-surface))] text-[var(--text-primary,theme(colors.light-on-surface))] border border-[var(--border-subtle,theme(colors.light-border))] text-[13px] font-medium hover:opacity-90 transition-colors shrink-0 whitespace-nowrap disabled:opacity-60 disabled:cursor-not-allowed"
+                      className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-[10px] bg-[var(--bg-surface,theme(colors.light-surface))] text-[var(--text-primary,theme(colors.light-on-surface))] border border-[var(--border-subtle,theme(colors.light-border))] text-[13px] font-medium hover:opacity-90 transition-colors shrink-0 whitespace-nowrap disabled:opacity-60 disabled:cursor-not-allowed max-sm:w-full max-sm:min-h-[44px]"
                     >
                       <RefreshCw
                         className={`w-3.5 h-3.5 ${testingKeys ? "animate-spin" : ""}`}
@@ -1053,7 +1193,7 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                     </ul>
                   )}
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 max-sm:flex-col max-sm:items-stretch">
                     <div className="relative flex-1 min-w-0">
                       <textarea
                         id="gemini-api-key"
@@ -1104,7 +1244,7 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                     <button
                       type="button"
                       onClick={() => handleAddGeminiKeys()}
-                      className="px-4 py-2 rounded-[10px] bg-primary text-on-primary text-[14px] leading-[20px] font-medium hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary shrink-0"
+                      className="px-4 py-2 rounded-[10px] bg-primary text-on-primary text-[14px] leading-[20px] font-medium hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary shrink-0 max-sm:w-full max-sm:min-h-[44px]"
                     >
                       Tambah
                     </button>
@@ -1191,7 +1331,7 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                     </ul>
                   )}
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 max-sm:flex-col max-sm:items-stretch">
                     <div className="relative flex-1 min-w-0">
                       <textarea
                         id="openrouter-api-key"
@@ -1242,7 +1382,7 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                     <button
                       type="button"
                       onClick={() => handleAddOpenRouterKeys()}
-                      className="px-4 py-2 rounded-[10px] bg-primary text-on-primary text-[14px] leading-[20px] font-medium hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary shrink-0"
+                      className="px-4 py-2 rounded-[10px] bg-primary text-on-primary text-[14px] leading-[20px] font-medium hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary shrink-0 max-sm:w-full max-sm:min-h-[44px]"
                     >
                       Tambah
                     </button>
@@ -1327,7 +1467,7 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                     </ul>
                   )}
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 max-sm:flex-col max-sm:items-stretch">
                     <div className="relative flex-1 min-w-0">
                       <textarea
                         id="freeai-api-key"
@@ -1378,7 +1518,7 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                     <button
                       type="button"
                       onClick={() => handleAddFreeAiKeys()}
-                      className="px-4 py-2 rounded-[10px] bg-primary text-on-primary text-[14px] leading-[20px] font-medium hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary shrink-0"
+                      className="px-4 py-2 rounded-[10px] bg-primary text-on-primary text-[14px] leading-[20px] font-medium hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary shrink-0 max-sm:w-full max-sm:min-h-[44px]"
                     >
                       Tambah
                     </button>
@@ -1408,7 +1548,7 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
             )}
 
             {/* 4. DATA & RIWAYAT */}
-            {category === "data" && (
+            {category === "data" && !isMobileMenu && (
               <div className="flex flex-col gap-4">
                 <div className="bg-[var(--bg-surface-muted,theme(colors.light-surface-subtle))] border border-[var(--border-subtle,theme(colors.light-border))] rounded-[12px] p-4 flex items-center gap-3">
                   <div className="w-9 h-9 rounded-[10px] bg-primary-tint text-primary flex items-center justify-center shrink-0">
@@ -1518,7 +1658,7 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
         </div>
 
         {/* Compact Modal Footer */}
-        <footer className="px-5 sm:px-6 py-3 bg-[var(--bg-sidebar,theme(colors.light-surface-subtle))] border-t border-[var(--border-subtle,theme(colors.light-border))] flex items-center justify-between gap-3 shrink-0">
+        <footer className="hidden px-5 sm:px-6 py-3 bg-[var(--bg-sidebar,theme(colors.light-surface-subtle))] border-t border-[var(--border-subtle,theme(colors.light-border))] md:flex items-center justify-between gap-3 shrink-0">
           <span className="text-[12px] leading-[16px] text-[var(--text-secondary,theme(colors.light-on-surface-muted))]">
             {category === "skrip"
               ? "Semua file tersimpan otomatis di browser ini."
