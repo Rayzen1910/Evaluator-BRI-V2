@@ -71,6 +71,7 @@ const MSG_UNSUPPORTED_MEDIA =
 // Only small `settings` stays in localStorage; sessions/scripts live in IndexedDB.
 const STORAGE_KEYS = {
   settings: "bri_roleplay_settings_v4",
+  legacySettings: "bri_roleplay_settings_v3",
 };
 
 const LOCKED_MODEL_OPTIONS = [
@@ -122,7 +123,8 @@ export default function App() {
   );
   const [scripts, setScripts] = useState<ScriptFile[]>(INITIAL_SCRIPTS);
   const [settings, setSettings] = useState<AppSettings>(() => {
-    const stored = loadFromStorage<Partial<AppSettings>>(STORAGE_KEYS.settings, {});
+    const storedV4 = loadFromStorage<Partial<AppSettings> | null>(STORAGE_KEYS.settings, null);
+    const stored = storedV4 ?? loadFromStorage<Partial<AppSettings>>(STORAGE_KEYS.legacySettings, {});
     const hydratedGeminiKeys = normalizeApiKeys([
       ...(Array.isArray(stored.geminiApiKeys) ? stored.geminiApiKeys : []),
       ...(stored.geminiApiKey ? [stored.geminiApiKey] : []),
@@ -217,6 +219,7 @@ export default function App() {
   const abortRef = useRef<AbortController | null>(null);
   const activeRunIdRef = useRef(0);
   const attachTokenRef = useRef(0);
+  const lastDraftRef = useRef<{ text: string; file?: File | null; duration?: string } | null>(null);
   const lastStatusChangeRef = useRef<number>(Date.now());
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
@@ -272,11 +275,22 @@ export default function App() {
   };
 
   const handleStop = () => {
+    const draft = lastDraftRef.current;
+    lastDraftRef.current = null;
     activeRunIdRef.current += 1;
     abortRef.current?.abort();
     abortRef.current = null;
     setPendingTurn(null);
     setSubmitting(false);
+    if (draft) {
+      setComposerText((prev) => (prev.trim() ? prev : draft.text));
+      if (draft.file) {
+        setAttachedFile((prev) => prev ?? draft.file ?? null);
+        if (draft.duration) {
+          setAttachedDuration((prev) => prev ?? draft.duration);
+        }
+      }
+    }
     setNoticeBanner("Proses dihentikan.");
   };
   const roleDropdownRef = useRef<HTMLDivElement | null>(null);
@@ -480,10 +494,11 @@ export default function App() {
 
   const handleAttachFile = async (file: File) => {
     setErrorBanner(null);
-    const isSupportedType =
-      file.type.startsWith("video/") || file.type.startsWith("audio/");
-    const isSupportedExt = ALLOWED_MEDIA_EXTENSIONS.test(file.name);
-    if (!isSupportedType && !isSupportedExt) {
+    const hasMime = Boolean(file.type && file.type.trim());
+    const isSupported = hasMime
+      ? file.type.startsWith("video/") || file.type.startsWith("audio/")
+      : ALLOWED_MEDIA_EXTENSIONS.test(file.name);
+    if (!isSupported) {
       setErrorBanner(MSG_UNSUPPORTED_MEDIA);
       return;
     }
@@ -522,6 +537,7 @@ export default function App() {
   };
 
   const handleNewEvaluation = () => {
+    lastDraftRef.current = null;
     activeRunIdRef.current += 1;
     abortRef.current?.abort();
     abortRef.current = null;
@@ -583,6 +599,7 @@ export default function App() {
       }
       const userText = trimmed;
       const userMsgId = `fu-u-${Date.now()}`;
+      lastDraftRef.current = { text: userText };
       setPendingTurn({ type: "followup", text: userText });
       setComposerText("");
       setSubmitting(true);
@@ -722,6 +739,7 @@ export default function App() {
         }
       } finally {
         if (!isStale()) {
+          lastDraftRef.current = null;
           if (abortRef.current === controller) abortRef.current = null;
           setPendingTurn(null);
           setSubmitting(false);
@@ -761,6 +779,7 @@ export default function App() {
     abortRef.current = controller;
 
     attachTokenRef.current += 1;
+    lastDraftRef.current = { text: rawInputText, file: fileToSend, duration: durToSend };
     setPendingTurn({
       type: "eval",
       text: noteToSend,
@@ -860,6 +879,7 @@ export default function App() {
       }
     } finally {
       if (!isStale()) {
+        lastDraftRef.current = null;
         if (abortRef.current === controller) abortRef.current = null;
         setPendingTurn(null);
         setSubmitting(false);

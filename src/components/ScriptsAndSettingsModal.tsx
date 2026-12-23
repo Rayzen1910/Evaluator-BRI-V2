@@ -326,9 +326,7 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
     const duplicateKey = (name: string, size: string) =>
       `${name.trim().toLowerCase()}|${size}`;
     const seenKeys = new Set(
-      scripts
-        .filter((s) => s.active)
-        .map((s) => duplicateKey(s.name, s.sizeLabel))
+      scripts.map((s) => duplicateKey(s.name, s.sizeLabel))
     );
 
     for (const file of files) {
@@ -736,7 +734,7 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                         Mode Cepat (Hanya Suara &amp; Skrip)
                       </span>
                       <span className="text-[12px] leading-[16px] text-[var(--text-secondary,theme(colors.light-on-surface-muted))]">
-                        Lebih cepat saat antrean banyak atau jaringan kurang stabil. Penilaian visual dilewati.
+                        Memfokuskan penilaian pada isi percakapan &amp; skrip (melewati penilaian visual &amp; gestur).
                       </span>
                     </div>
                     <button
