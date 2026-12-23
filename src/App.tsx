@@ -432,6 +432,30 @@ export default function App() {
     };
   }, [submitting, settings.keepScreenAwake]);
 
+  // Android Chrome resizes the visual viewport when its virtual keyboard opens.
+  // Keep the app's flex column tied to that viewport without adding a second
+  // keyboard offset to the sticky composer.
+  useEffect(() => {
+    const visualViewport = window.visualViewport;
+    if (!visualViewport) return;
+
+    const syncViewportHeight = () => {
+      document.documentElement.style.setProperty(
+        "--app-viewport-height",
+        `${Math.round(visualViewport.height)}px`
+      );
+    };
+
+    syncViewportHeight();
+    visualViewport.addEventListener("resize", syncViewportHeight);
+    visualViewport.addEventListener("scroll", syncViewportHeight);
+    return () => {
+      visualViewport.removeEventListener("resize", syncViewportHeight);
+      visualViewport.removeEventListener("scroll", syncViewportHeight);
+      document.documentElement.style.removeProperty("--app-viewport-height");
+    };
+  }, []);
+
   const activeSession = useMemo(
     () => sessions.find((s) => s.id === activeSessionId) ?? null,
     [sessions, activeSessionId]
@@ -821,6 +845,7 @@ export default function App() {
       className={`${
         activeSession ? "min-h-[100dvh]" : "h-[100dvh] overflow-hidden"
       } flex bg-[var(--bg-app)] text-[var(--text-primary)] transition-colors duration-200`}
+      style={{ minHeight: "var(--app-viewport-height, 100dvh)" }}
     >
       {/* Left Sidebar */}
       <Sidebar
@@ -850,6 +875,7 @@ export default function App() {
         className={`flex-1 min-w-0 flex flex-col ${
           activeSession ? "min-h-[100dvh]" : "h-[100dvh] overflow-hidden"
         }`}
+        style={{ minHeight: "var(--app-viewport-height, 100dvh)" }}
       >
         {/* Slim Sticky Top Header (56px) */}
         <header className="sticky top-0 z-20 h-14 shrink-0 bg-[var(--bg-app)]/95 backdrop-blur-sm border-b border-[var(--border-subtle)] px-4 sm:px-6 flex items-center justify-between gap-4 transition-colors duration-200">
