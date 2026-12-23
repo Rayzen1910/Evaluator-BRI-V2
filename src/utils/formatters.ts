@@ -44,13 +44,14 @@ export function computeChecklistSummary(
   hasOverrides: boolean;
 } {
   const { evaluation } = session;
-  const totalCount = evaluation.checklist.length;
+  const checklist = Array.isArray(evaluation.checklist) ? evaluation.checklist : [];
+  const totalCount = checklist.length;
   let passedCount = 0;
   let missedCount = 0;
   let manualCount = 0;
   let hasOverrides = false;
 
-  evaluation.checklist.forEach((item, idx) => {
+  checklist.forEach((item, idx) => {
     const override = overrides?.[idx];
     if (override) {
       hasOverrides = true;
@@ -93,11 +94,13 @@ export function formatWhatsAppSummary(
   overrides?: Record<number, ChecklistOverrideState>
 ): string {
   const { evaluation } = session;
+  const checklist = Array.isArray(evaluation.checklist) ? evaluation.checklist : [];
+  const kpis = Array.isArray(evaluation.kpis) ? evaluation.kpis : [];
   const summary = computeChecklistSummary(session, overrides);
-  const missed = evaluation.checklist.filter(
+  const missed = checklist.filter(
     (c, idx) => (overrides?.[idx] ?? (c.passed ? "passed" : "missed")) === "missed"
   );
-  const manual = evaluation.checklist.filter(
+  const manual = checklist.filter(
     (c, idx) => (overrides?.[idx] ?? (c.passed ? "passed" : "missed")) === "manual"
   );
 
@@ -115,9 +118,9 @@ export function formatWhatsAppSummary(
     "",
   ];
 
-  if (evaluation.kpis.length > 0) {
+  if (kpis.length > 0) {
     lines.push("*Ringkasan KPI:*");
-    for (const kpi of evaluation.kpis) {
+    for (const kpi of kpis) {
       lines.push(`• ${kpi.label}: ${kpi.value}`);
     }
     lines.push("");
@@ -164,6 +167,9 @@ export async function exportEvaluationToExcel(
   // Dynamic import keeps SheetJS out of the initial mobile bundle.
   const XLSX = await import("xlsx");
   const { evaluation } = session;
+  const checklist = Array.isArray(evaluation.checklist) ? evaluation.checklist : [];
+  const kpis = Array.isArray(evaluation.kpis) ? evaluation.kpis : [];
+  const transcript = Array.isArray(evaluation.transcript) ? evaluation.transcript : [];
   const summary = computeChecklistSummary(session, overrides);
 
   const summaryRows: Array<Record<string, string | number>> = [
@@ -177,7 +183,7 @@ export async function exportEvaluationToExcel(
     { Bidang: "Poin Terlewat", Nilai: summary.missedCount },
     { Bidang: "Perlu Cek Manual", Nilai: summary.manualCount },
     { Bidang: "Total Checklist", Nilai: summary.totalCount },
-    ...evaluation.kpis.map((kpi) => ({
+    ...kpis.map((kpi) => ({
       Bidang: `KPI - ${kpi.label}`,
       Nilai: kpi.value,
     })),
@@ -186,7 +192,7 @@ export async function exportEvaluationToExcel(
     { Bidang: "Saran Coaching", Nilai: evaluation.fullExplanation },
   ];
 
-  const checklistRows = evaluation.checklist.map((item, idx) => {
+  const checklistRows = checklist.map((item, idx) => {
     const state: ChecklistOverrideState =
       overrides?.[idx] ?? (item.passed ? "passed" : "missed");
     const statusLabel =
@@ -222,8 +228,8 @@ export async function exportEvaluationToExcel(
   ];
   XLSX.utils.book_append_sheet(wb, checklistSheet, "Checklist");
 
-  if (evaluation.transcript.length > 0) {
-    const transcriptRows = evaluation.transcript.map((line, idx) => ({
+  if (transcript.length > 0) {
+    const transcriptRows = transcript.map((line, idx) => ({
       No: idx + 1,
       Timestamp: line.timestamp.replace(/^\[|\]$/g, ""),
       Pembicara: line.speaker,

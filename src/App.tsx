@@ -923,6 +923,9 @@ export default function App() {
           });
         };
 
+        const canUseFreeAi =
+          Boolean(settings.enableFreeAiFollowUp) && freeAiApiKeys.length > 0;
+
         const answerWithFreeAi = async (): Promise<string> => {
           if (controller.signal.aborted || isStale()) {
             throw new DOMException("Aborted", "AbortError");
@@ -930,6 +933,7 @@ export default function App() {
           return followUpWithFreeAi({
             apiKey: freeAiApiKeys[0],
             apiKeys: freeAiApiKeys,
+            settings,
             session: activeSession,
             scripts: activeScriptList,
             question: userText,
@@ -943,6 +947,7 @@ export default function App() {
             answer = await followUpWithOpenRouter({
               apiKey: openRouterApiKeys[0],
               apiKeys: openRouterApiKeys,
+              settings,
               session: activeSession,
               scripts: activeScriptList,
               question: userText,
@@ -951,7 +956,7 @@ export default function App() {
             });
           } catch (err) {
             if (controller.signal.aborted || isStale() || isAbortError(err)) throw err;
-            if (freeAiApiKeys.length > 0) {
+            if (canUseFreeAi) {
               onRunStatus("NVIDIA Nemotron 3.5 lagi sibuk, pindah ke FreeAI ya...");
               try {
                 answer = await answerWithFreeAi();
@@ -966,7 +971,7 @@ export default function App() {
               answer = await answerWithGemini();
             }
           }
-        } else if (freeAiApiKeys.length > 0) {
+        } else if (canUseFreeAi) {
           try {
             answer = await answerWithFreeAi();
           } catch (freeAiErr) {
