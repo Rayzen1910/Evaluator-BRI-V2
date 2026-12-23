@@ -45,7 +45,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenModal,
 }) => {
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
-  const [menuPos, setMenuPos] = useState<{ top: number; left: number } | null>(null);
+  const [menuPos, setMenuPos] = useState<{ top: number; left?: number; right?: number } | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState("");
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
@@ -111,10 +111,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const pinnedSessions = sessions.filter((s) => Boolean(s.pinned));
   const unpinnedSessions = sessions.filter((s) => !s.pinned);
 
-  const renderSessionRow = (session: EvaluationSession, isPast: boolean) => {
+  const renderSessionRow = (session: EvaluationSession, isPast: boolean, variant: "desktop" | "mobile" = "desktop") => {
     const isActive = session.id === activeSessionId;
     const isMenuOpen = openMenuId === session.id;
     const isEditing = editingId === session.id;
+    const isMobile = variant === "mobile";
 
     return (
       <li key={session.id} className="relative group" data-sidebar-menu={isMenuOpen ? "true" : undefined}>
@@ -154,12 +155,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 onSelectSession(session.id);
                 onCloseMobile();
               }}
-              className={`w-full flex items-center gap-2 pl-2.5 pr-8 py-2 rounded-[10px] text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
-                isActive
-                  ? "bg-primary-tint text-on-primary-tint font-medium"
-                  : isPast
-                  ? "text-light-on-surface-muted hover:bg-light-surface-subtle hover:text-light-on-surface"
-                  : "text-light-on-surface hover:bg-light-surface-subtle"
+              className={`w-full flex items-center gap-2 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                isMobile
+                  ? `min-h-[48px] pl-3 pr-11 py-3 rounded-[12px] ${
+                      isActive
+                        ? "bg-primary-tint text-on-primary-tint font-medium"
+                        : "text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)]"
+                    }`
+                  : `pl-2.5 pr-8 py-2 rounded-[10px] ${
+                      isActive
+                        ? "bg-primary-tint text-on-primary-tint font-medium"
+                        : isPast
+                        ? "text-light-on-surface-muted hover:bg-light-surface-subtle hover:text-light-on-surface"
+                        : "text-light-on-surface hover:bg-light-surface-subtle"
+                    }`
               }`}
             >
               <span
@@ -186,16 +195,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   return;
                 }
                 const rect = e.currentTarget.getBoundingClientRect();
-                setMenuPos({
-                  left: rect.right + 8,
-                  top: Math.min(rect.top, window.innerHeight - 160),
-                });
+                const top = Math.min(rect.top, window.innerHeight - 160);
+                // Near the right edge, anchor to the viewport so the popover never overflows off-screen.
+                const nearRightEdge = rect.right + 8 + 156 > window.innerWidth - 12;
+                setMenuPos(
+                  isMobile || nearRightEdge ? { top, right: 12 } : { top, left: rect.right + 8 }
+                );
                 setOpenMenuId(session.id);
               }}
-              className={`absolute right-1 inline-flex items-center justify-center w-7 h-7 rounded-[8px] transition-opacity duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
-                isMenuOpen || isActive
+              className={`absolute ${isMobile ? "right-1" : "right-1"} inline-flex items-center justify-center rounded-[8px] transition-opacity duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                isMobile
+                  ? "w-10 h-10 opacity-100"
+                  : "w-7 h-7"
+              } ${
+                !isMobile && (isMenuOpen || isActive)
                   ? "opacity-100"
-                  : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+                  : !isMobile
+                  ? "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+                  : ""
               } ${
                 isActive
                   ? "text-on-primary-tint/80 hover:bg-black/5 hover:text-on-primary-tint"
@@ -213,8 +230,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
             role="menu"
             data-sidebar-menu="true"
             onClick={(e) => e.stopPropagation()}
-            style={{ position: "fixed", left: menuPos.left, top: menuPos.top }}
-            className="fixed z-50 min-w-[156px] rounded-[10px] bg-white border border-slate-200 shadow-[0_8px_24px_rgba(15,23,42,0.12)] py-1"
+            style={{ position: "fixed", left: menuPos.left, right: menuPos.right, top: menuPos.top }}
+            className="fixed z-50 min-w-[156px] max-w-[calc(100vw-24px)] rounded-[12px] bg-white border border-slate-200 shadow-[0_8px_24px_rgba(15,23,42,0.12)] py-1"
           >
             <button
               type="button"
@@ -403,6 +420,122 @@ export const Sidebar: React.FC<SidebarProps> = ({
     </aside>
   );
 
+  const mobileSidebarContent = (
+    <aside className="relative w-full h-full flex flex-col bg-[var(--bg-sidebar)] text-[var(--text-primary)]">
+      {/* Top header row */}
+      <div className="px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-2 flex items-center justify-between gap-2 shrink-0">
+        <span className="font-title text-[16px] leading-[22px] font-semibold tracking-[-0.1px] truncate">
+          Evaluator Roleplay
+        </span>
+        <button
+          type="button"
+          onClick={onCloseMobile}
+          aria-label="Tutup menu"
+          className="inline-flex items-center justify-center w-11 h-11 -mr-2 rounded-full text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)] hover:text-[var(--text-primary)] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        >
+          <X className="w-5 h-5" aria-hidden="true" />
+        </button>
+      </div>
+
+      {/* Top menu item: Skrip Aktif */}
+      <nav aria-label="Menu utama" className="px-3 pb-2 shrink-0">
+        <button
+          type="button"
+          onClick={() => {
+            onOpenModal("skrip");
+            onCloseMobile();
+          }}
+          className="w-full min-h-[48px] flex items-center justify-between gap-2 px-3 py-3 rounded-[12px] text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        >
+          <span className="flex items-center gap-2.5 min-w-0">
+            <FileText className="w-5 h-5 text-[var(--text-secondary)] shrink-0" aria-hidden="true" />
+            <span className="text-[15px] leading-[20px] font-medium whitespace-nowrap">Skrip Aktif</span>
+          </span>
+          <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-primary-tint text-on-primary-tint text-[12px] leading-[16px] font-semibold tabular-nums whitespace-nowrap shrink-0">
+            {roleCount} Role
+          </span>
+        </button>
+      </nav>
+
+      {/* Scrollable history list */}
+      <div className="flex-1 min-h-0 overflow-y-auto px-3 pt-1 pb-32 flex flex-col gap-4">
+        {sessions.length === 0 ? (
+          <div className="px-2 py-8 text-center">
+            <p className="text-[13px] text-[var(--text-secondary)]">Belum ada riwayat evaluasi.</p>
+          </div>
+        ) : (
+          <>
+            {pinnedSessions.length > 0 && (
+              <div>
+                <p className="px-3 pb-1.5 flex items-center justify-between text-[12px] leading-[16px] font-semibold tracking-[0.2px] text-[var(--text-secondary)]">
+                  <span>Disematkan</span>
+                  <Pin className="w-3.5 h-3.5 opacity-70" aria-hidden="true" />
+                </p>
+                <ul className="flex flex-col gap-0.5">
+                  {pinnedSessions.map((session) => renderSessionRow(session, false, "mobile"))}
+                </ul>
+              </div>
+            )}
+
+            {GROUPS.map((groupName) => {
+              const items = unpinnedSessions.filter((s) => s.group === groupName);
+              if (items.length === 0) return null;
+              return (
+                <div key={groupName}>
+                  <p className="px-3 pb-1.5 text-[12px] leading-[16px] font-semibold tracking-[0.2px] text-[var(--text-secondary)]">
+                    {groupName}
+                  </p>
+                  <ul className="flex flex-col gap-0.5">
+                    {items.map((session) => renderSessionRow(session, groupName !== "Hari Ini", "mobile"))}
+                  </ul>
+                </div>
+              );
+            })}
+          </>
+        )}
+      </div>
+
+      {/* Floating bottom bar */}
+      <div className="absolute inset-x-0 bottom-0 z-10 bg-gradient-to-t from-[var(--bg-sidebar)] via-[var(--bg-sidebar)]/95 to-transparent px-4 pt-6 pb-[max(1rem,env(safe-area-inset-bottom))] flex flex-col gap-2">
+        <p className="flex items-center justify-center gap-1.5 text-[11px] leading-[14px] font-medium text-[var(--text-secondary)]">
+          <span
+            className={`inline-block w-1.5 h-1.5 rounded-full shrink-0 ${
+              health.geminiConfigured ? "bg-whatsapp" : "bg-warning"
+            }`}
+            aria-hidden="true"
+          />
+          {health.geminiConfigured ? "Penilaian Otomatis Aktif" : "Kunci Gemini Belum Diisi"}
+        </p>
+        <div className="flex items-center justify-between gap-3">
+          <button
+            type="button"
+            aria-label="Pengaturan"
+            title="Pengaturan"
+            onClick={() => {
+              onOpenModal("pengaturan");
+              onCloseMobile();
+            }}
+            className="inline-flex items-center justify-center w-12 h-12 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] shadow-sm shrink-0 transition-colors hover:bg-[var(--bg-surface-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+          >
+            <Settings className="w-5 h-5" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            aria-label="Evaluasi Baru"
+            onClick={() => {
+              onNewEvaluation();
+              onCloseMobile();
+            }}
+            className="inline-flex items-center justify-center gap-1.5 h-12 px-5 rounded-full bg-[var(--brand-primary)] text-[var(--color-on-primary)] text-[15px] leading-[20px] font-semibold shadow-sm shrink-0 transition-opacity hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary whitespace-nowrap"
+          >
+            <Plus className="w-5 h-5" strokeWidth={2.25} aria-hidden="true" />
+            <span>Chat</span>
+          </button>
+        </div>
+      </div>
+    </aside>
+  );
+
   return (
     <>
       {/* Desktop Sticky Sidebar */}
@@ -418,8 +551,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
             onClick={onCloseMobile}
             aria-hidden="true"
           />
-          <div className="relative z-10 h-full shadow-[0_20px_50px_rgba(15,23,42,0.18)]">
-            {sidebarContent}
+          <div className="relative z-10 h-[100dvh] w-[86vw] max-w-[340px] shadow-[0_20px_50px_rgba(15,23,42,0.18)]">
+            {mobileSidebarContent}
           </div>
         </div>
       )}

@@ -724,7 +724,7 @@ export default function App() {
   return (
     <div
       className={`${
-        activeSession ? "min-h-screen" : "h-screen overflow-hidden"
+        activeSession ? "min-h-[100dvh]" : "h-[100dvh] overflow-hidden"
       } flex bg-[var(--bg-app)] text-[var(--text-primary)] transition-colors duration-200`}
     >
       {/* Left Sidebar */}
@@ -752,7 +752,7 @@ export default function App() {
       {/* Center Main Chat Area */}
       <div
         className={`flex-1 min-w-0 flex flex-col ${
-          activeSession ? "min-h-screen" : "h-screen overflow-hidden"
+          activeSession ? "min-h-[100dvh]" : "h-[100dvh] overflow-hidden"
         }`}
       >
         {/* Slim Sticky Top Header (56px) */}
@@ -1082,7 +1082,7 @@ export default function App() {
         </main>
 
         {/* Sticky Bottom Composer */}
-        <footer className="sticky bottom-0 z-20 shrink-0 bg-[var(--bg-app)]/95 backdrop-blur-sm pt-2 pb-3 px-4 sm:px-6 transition-colors duration-200">
+        <footer className="sticky bottom-0 z-20 shrink-0 bg-[var(--bg-app)]/95 backdrop-blur-sm pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] px-4 sm:px-6 transition-colors duration-200">
           <div className="w-full max-w-[820px] mx-auto flex flex-col gap-1.5">
             {attachedFile && (
               <div className="flex items-center gap-2 pl-2">
@@ -1138,7 +1138,7 @@ export default function App() {
                 aria-label="Lampirkan Video atau Audio"
                 title="Lampirkan Video atau Audio"
                 onClick={() => mediaInputRef.current?.click()}
-                className="inline-flex items-center justify-center w-9 h-9 rounded-full text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)] hover:text-[var(--text-primary)] transition-colors duration-150 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                className="inline-flex items-center justify-center w-10 h-10 -ml-1 rounded-full text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)] hover:text-[var(--text-primary)] transition-colors duration-150 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
               >
                 <Plus className="w-5 h-5" aria-hidden="true" />
               </button>
@@ -1181,7 +1181,7 @@ export default function App() {
                     aria-haspopup="listbox"
                     aria-expanded={roleDropdownOpen}
                     onClick={() => setRoleDropdownOpen((prev) => !prev)}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-light-on-surface hover:bg-light-surface-subtle text-[12px] leading-[16px] font-medium transition-colors duration-150 whitespace-nowrap"
+                    className="inline-flex items-center justify-center min-h-[40px] gap-1 px-2 sm:px-2.5 py-1.5 rounded-full text-light-on-surface hover:bg-light-surface-subtle text-[12px] leading-[16px] font-medium transition-colors duration-150 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                   >
                     <span
                       className="w-1.5 h-1.5 rounded-full bg-whatsapp shrink-0"
@@ -1195,7 +1195,7 @@ export default function App() {
                     <div
                       role="listbox"
                       aria-label="Pilih mode evaluasi"
-                      className="absolute bottom-full right-0 mb-2 w-64 bg-light-surface border border-light-border rounded-[12px] shadow-[0_12px_32px_rgba(15,23,42,0.12)] py-1.5 z-30"
+                      className="absolute bottom-full right-0 mb-2 w-64 max-w-[calc(100vw-2rem)] bg-light-surface border border-light-border rounded-[12px] shadow-[0_12px_32px_rgba(15,23,42,0.12)] py-1.5 z-30"
                     >
                       <button
                         type="button"
@@ -1246,6 +1246,7 @@ export default function App() {
                 <button
                   type="button"
                   aria-pressed={settings.fastModeAudioOnly}
+                  aria-label="Hanya Suara"
                   title="Hanya Suara (Lebih Cepat)"
                   onClick={() =>
                     setSettings((prev) => ({
@@ -1253,14 +1254,14 @@ export default function App() {
                       fastModeAudioOnly: !prev.fastModeAudioOnly,
                     }))
                   }
-                  className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[12px] leading-[16px] font-medium transition-colors duration-150 whitespace-nowrap ${
+                  className={`inline-flex items-center justify-center min-h-[40px] min-w-[40px] gap-1.5 px-2.5 py-1.5 rounded-full text-[12px] leading-[16px] font-medium transition-colors duration-150 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                     settings.fastModeAudioOnly
                       ? "bg-primary-tint text-on-primary-tint"
                       : "text-light-on-surface-muted hover:bg-light-surface-subtle hover:text-light-on-surface"
                   }`}
                 >
-                  <AudioLines className="w-4 h-4" aria-hidden="true" />
-                  <span>Hanya Suara</span>
+                  <AudioLines className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span className="hidden sm:inline">Hanya Suara</span>
                 </button>
 
                 {/* Primary Send / Stop Button */}
@@ -1270,7 +1271,7 @@ export default function App() {
                     onClick={handleStop}
                     aria-label="Hentikan"
                     title="Hentikan"
-                    className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-danger text-on-danger shrink-0 transition-colors duration-150 hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger"
+                    className="inline-flex items-center justify-center w-10 h-10 rounded-full bg-danger text-on-danger shrink-0 transition-colors duration-150 hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger"
                   >
                     <Square className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
                   </button>
@@ -1279,7 +1280,7 @@ export default function App() {
                     type="submit"
                     disabled={!composerText.trim() && !attachedFile}
                     aria-label="Kirim pesan"
-                    className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-primary text-on-primary shrink-0 transition-colors duration-150 hover:opacity-95 disabled:opacity-45 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                    className="inline-flex items-center justify-center w-10 h-10 rounded-full bg-primary text-on-primary shrink-0 transition-colors duration-150 hover:opacity-95 disabled:opacity-45 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                   >
                     <ArrowUp className="w-[18px] h-[18px]" aria-hidden="true" />
                   </button>
