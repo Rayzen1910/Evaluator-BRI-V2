@@ -84,6 +84,7 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
   onCheckHealth,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
   const [dragging, setDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -228,6 +229,12 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
       setFreeAiNotice(null);
     }
   }, [open]);
+
+  useEffect(() => {
+    if (open && bodyRef.current) {
+      bodyRef.current.scrollTop = 0;
+    }
+  }, [open, activeTab]);
 
   if (!open) return null;
 
@@ -378,7 +385,7 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
         </div>
 
         {/* Scrollable Content */}
-        <div className="flex-1 overflow-y-auto px-6 py-4">
+        <div ref={bodyRef} className="flex-1 overflow-y-auto px-6 py-4">
           {activeTab === "skrip" ? (
             previewScript ? (
               <div className="flex flex-col gap-3">
