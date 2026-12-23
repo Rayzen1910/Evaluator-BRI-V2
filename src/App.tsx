@@ -116,6 +116,33 @@ function normalizeSessions(list: EvaluationSession[]): EvaluationSession[] {
   });
 }
 
+function canUseDesktopAudioExtraction(): boolean {
+  if (typeof window === "undefined" || typeof navigator === "undefined") {
+    return false;
+  }
+  const uaData = (navigator as Navigator & { userAgentData?: { mobile?: boolean } })
+    .userAgentData;
+  if (uaData && typeof uaData.mobile === "boolean" && uaData.mobile) {
+    return false;
+  }
+  const ua = navigator.userAgent || "";
+  if (/android|webos|iphone|ipad|ipod|blackberry|iemobile|opera mini|mobile/i.test(ua)) {
+    return false;
+  }
+  if (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1) {
+    return false;
+  }
+  if (typeof window.matchMedia !== "function") {
+    return false;
+  }
+  const isNarrowViewport = window.matchMedia("(max-width: 767px)").matches;
+  const isCoarseOnlyTouch = window.matchMedia(
+    "(hover: none) and (pointer: coarse)"
+  ).matches;
+  const hasFinePointer = window.matchMedia("(pointer: fine)").matches;
+  return !isNarrowViewport && !isCoarseOnlyTouch && hasFinePointer;
+}
+
 export default function App() {
   // Placeholder seed shown until the async IndexedDB load resolves on mount.
   const [sessions, setSessions] = useState<EvaluationSession[]>(() =>
@@ -179,6 +206,12 @@ export default function App() {
   } | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [noticeBanner, setNoticeBanner] = useState<string | null>(null);
+  const [audioFallbackPrompt, setAudioFallbackPrompt] = useState<{
+    file: File;
+    duration?: string;
+    note: string;
+    errorMessage: string;
+  } | null>(null);
   // Satu notifikasi kegagalan API dalam satu waktu (mencegah duplikat):
   // kuota semua kunci habis, atau API Key tidak valid tanpa alternatif.
   const [apiFailure, setApiFailure] = useState<ApiFailureKind | null>(null);
@@ -547,6 +580,7 @@ export default function App() {
     setActiveSessionId(null);
     setErrorBanner(null);
     setNoticeBanner(null);
+    setAudioFallbackPrompt(null);
     setApiFailure(null);
     setComposerText("");
     setAttachedFile(null);
@@ -581,7 +615,10 @@ export default function App() {
     setSessions(remaining);
   };
 
-  const handleSubmit = async (e?: React.FormEvent) => {
+  const handleSubmit = async (
+    e?: React.FormEvent,
+    options?: { skipAudioExtraction?: boolean }
+  ) => {
     if (e) e.preventDefault();
     const trimmed = composerText.trim();
     if (submitting) return;
@@ -589,6 +626,7 @@ export default function App() {
 
     setErrorBanner(null);
     setNoticeBanner(null);
+    setAudioFallbackPrompt(null);
     setApiFailure(null);
 
     // If inside an active session AND no new media attached -> send follow-up Q&A
@@ -819,13 +857,13 @@ export default function App() {
           (fileToSend.type.startsWith("video/") ||
             (!fileToSend.type && /\.(mp4|mov|webm|mkv)$/i.test(fileToSend.name)))
       );
-      const isLikelyDesktop =
-        typeof window !== "undefined" &&
-        typeof window.matchMedia === "function" &&
-        !window.matchMedia("(max-width: 767px)").matches &&
-        !window.matchMedia("(hover: none) and (pointer: coarse)").matches;
-
-      if (settings.fastModeAudioOnly && isVideoUpload && fileToSend && isLikelyDesktop) {
+      if (
+        !options?.skipAudioExtraction &&
+        settings.fastModeAudioOnly &&
+        isVideoUpload &&
+        fileToSend &&
+        canUseDesktopAudioExtraction()
+      ) {
         try {
           const { isDesktopCapable, extractAudioOnDesktop } = await import(
             "./services/audioExtractor"
@@ -841,10 +879,17 @@ export default function App() {
           if (controller.signal.aborted || isStale() || isAbortError(extractErr)) {
             throw extractErr;
           }
-          mediaToSend = fileToSend;
-          onRunStatus(
-            "Ekstraksi audio dilewati, mengirim video utuh untuk dinilai suara & skripnya..."
-          );
+          setComposerText(rawInputText);
+          setAttachedFile(fileToSend);
+          setAttachedDuration(durToSend);
+          setAudioFallbackPrompt({
+            file: fileToSend,
+            duration: durToSend,
+            note: rawInputText,
+            errorMessage:
+              "Audio belum berhasil diekstrak dari video ini. Pilih kirim video utuh (penilaian tetap fokus ke suara & skrip) atau batalkan.",
+          });
+          return;
         }
       }
       if (isStale() || controller.signal.aborted) {
@@ -1075,6 +1120,42 @@ export default function App() {
               >
                 <X className="w-4 h-4" />
               </button>
+            </div>
+          )}
+
+          {audioFallbackPrompt && (
+            <div
+              role="alert"
+              className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 rounded-[12px] bg-warning-tint border border-warning/25 text-on-warning-tint text-[13px] leading-[20px]"
+            >
+              <div className="flex flex-col gap-0.5 min-w-0">
+                <span className="font-semibold">Ekstraksi audio gagal</span>
+                <span>{audioFallbackPrompt.errorMessage}</span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAudioFallbackPrompt(null);
+                    setNoticeBanner("Draft dan lampiran tetap tersimpan.");
+                  }}
+                  className="px-3 py-1.5 rounded-[10px] bg-light-surface border border-light-border text-light-on-surface text-[12px] font-medium hover:bg-light-surface-subtle whitespace-nowrap"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAudioFallbackPrompt(null);
+                    void handleSubmitRef.current(undefined, {
+                      skipAudioExtraction: true,
+                    });
+                  }}
+                  className="px-3 py-1.5 rounded-[10px] bg-primary text-on-primary text-[12px] font-medium hover:opacity-95 whitespace-nowrap"
+                >
+                  Kirim Video Utuh
+                </button>
+              </div>
             </div>
           )}
 
