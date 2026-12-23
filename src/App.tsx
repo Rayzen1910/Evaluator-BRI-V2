@@ -11,6 +11,7 @@ import {
   Lock,
   Menu,
   Plus,
+  RotateCcw,
   Square,
   Video,
   X,
@@ -69,6 +70,8 @@ const MSG_NO_KEY_REPLY =
 const MSG_KEY_SAVED =
   "API Key berhasil disimpan. Sekarang kamu bisa mengirim pesan kembali.";
 const MAX_EVAL_SCRIPTS = 10;
+const MAX_EVAL_AUTO_RETRIES = 2;
+const EVAL_RETRY_BACKOFF_MS = [1800, 3500] as const;
 const ALLOWED_MEDIA_EXTENSIONS = /\.(mp4|mov|webm|mkv|mp3|wav|m4a|ogg|aac)$/i;
 const MSG_UNSUPPORTED_MEDIA =
   "Format file belum didukung. Pilih video atau audio (.mp4, .mov, .webm, .mkv, .mp3, .wav, .m4a, .ogg, .aac).";
@@ -148,6 +151,56 @@ function canUseDesktopAudioExtraction(): boolean {
   return !isNarrowViewport && !isCoarseOnlyTouch && hasFinePointer;
 }
 
+interface FailedEvaluationItem {
+  id: string;
+  rawInputText: string;
+  noteToSend: string;
+  file: File | null;
+  fileName?: string;
+  duration?: string;
+  role: RoleOption;
+  activeScripts: { name: string; content: string }[];
+  errorMessage: string;
+  attempts: number;
+  failedAt: number;
+  skipAudioExtraction?: boolean;
+}
+
+function isRetryableEvalError(err: unknown): boolean {
+  const kind = getApiErrorKind(err);
+  if (kind === "SERVICE_UNAVAILABLE" || kind === "RATE_LIMITED") {
+    return true;
+  }
+  if (
+    kind === "QUOTA_EXHAUSTED" ||
+    kind === "INVALID_KEY" ||
+    kind === "PERMISSION_OR_BILLING_ERROR"
+  ) {
+    return false;
+  }
+  const msg = err instanceof Error ? err.message : String(err ?? "");
+  return /\b(503|429|408|504)\b|timeout|timed out|batas waktu|sibuk|padat|terlalu banyak permintaan|overloaded|rate.?limit|service unavailable/i.test(
+    msg
+  );
+}
+
+function sleepWithSignal(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) {
+    return Promise.reject(new DOMException("Aborted", "AbortError"));
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      window.clearTimeout(timer);
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+    const timer = window.setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 export default function App() {
   // Placeholder seed shown until the async IndexedDB load resolves on mount.
   const [sessions, setSessions] = useState<EvaluationSession[]>(() =>
@@ -219,6 +272,7 @@ export default function App() {
     note: string;
     errorMessage: string;
   } | null>(null);
+  const [failedEvaluations, setFailedEvaluations] = useState<FailedEvaluationItem[]>([]);
   // Satu notifikasi kegagalan API dalam satu waktu (mencegah duplikat):
   // kuota semua kunci habis, atau API Key tidak valid tanpa alternatif.
   const [apiFailure, setApiFailure] = useState<ApiFailureKind | null>(null);
@@ -1032,10 +1086,12 @@ export default function App() {
       threadEndRef.current?.scrollIntoView({ behavior: "smooth" });
     }, 50);
 
+    const activeScriptList = scripts
+      .filter((s) => s.active)
+      .map((s) => ({ name: s.name, content: s.content }));
+    let attemptCount = 0;
+
     try {
-      const activeScriptList = scripts
-        .filter((s) => s.active)
-        .map((s) => ({ name: s.name, content: s.content }));
       if (!hasDirectKey) {
         throw new Error(MSG_NO_KEY);
       }
@@ -1089,22 +1145,46 @@ export default function App() {
         return;
       }
 
-      const evaluation: EvaluationResult = await evaluateRoleplayDirect({
-        apiKey: geminiApiKeys[0],
-        apiKeys: geminiApiKeys,
-        media: mediaToSend,
-        mediaName: mediaToSend?.name,
-        mediaMimeType: mediaToSend?.type,
-        note: noteToSend,
-        role: roleToSend,
-        activeScripts: activeScriptList,
-        unitName: settings.unitName || "Unit Sukorame",
-        slaLimit: settings.slaLimit || "02:00",
-        durationHint: durToSend,
-        audioOnlyFastMode: settings.fastModeAudioOnly,
-        onStatus: onRunStatus,
-        signal: controller.signal,
-      });
+      let evaluation: EvaluationResult | null = null;
+      for (let retryIdx = 0; retryIdx <= MAX_EVAL_AUTO_RETRIES; retryIdx += 1) {
+        attemptCount = retryIdx + 1;
+        try {
+          evaluation = await evaluateRoleplayDirect({
+            apiKey: geminiApiKeys[0],
+            apiKeys: geminiApiKeys,
+            media: mediaToSend,
+            mediaName: mediaToSend?.name,
+            mediaMimeType: mediaToSend?.type,
+            note: noteToSend,
+            role: roleToSend,
+            activeScripts: activeScriptList,
+            unitName: settings.unitName || "Unit Sukorame",
+            slaLimit: settings.slaLimit || "02:00",
+            durationHint: durToSend,
+            audioOnlyFastMode: settings.fastModeAudioOnly,
+            onStatus: onRunStatus,
+            signal: controller.signal,
+          });
+          break;
+        } catch (attemptErr) {
+          if (isStale() || controller.signal.aborted || isAbortError(attemptErr)) {
+            throw attemptErr;
+          }
+          if (retryIdx < MAX_EVAL_AUTO_RETRIES && isRetryableEvalError(attemptErr)) {
+            const delayMs = EVAL_RETRY_BACKOFF_MS[retryIdx] ?? 3500;
+            onRunStatus(
+              `Server sedang padat, mencoba ulang (${retryIdx + 1}/${MAX_EVAL_AUTO_RETRIES})...`
+            );
+            await sleepWithSignal(delayMs, controller.signal);
+            if (isStale()) return;
+            continue;
+          }
+          throw attemptErr;
+        }
+      }
+      if (!evaluation) {
+        throw new Error("Evaluasi belum menghasilkan data. Silakan coba lagi.");
+      }
       if (isStale()) return;
       if (controller.signal.aborted) {
         setComposerText(rawInputText);
@@ -1146,12 +1226,29 @@ export default function App() {
       setAttachedDuration(durToSend);
       if (controller.signal.aborted || isAbortError(err)) {
         setNoticeBanner("Proses dihentikan.");
-      } else if (!applyApiFailure(err, "eval")) {
-        setErrorBanner(
+      } else {
+        const errorMessage =
           err instanceof Error
             ? err.message
-            : "Terjadi kesalahan saat mengevaluasi roleplay."
-        );
+            : "Terjadi kesalahan saat mengevaluasi roleplay.";
+        const failedItem: FailedEvaluationItem = {
+          id: `fail-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          rawInputText,
+          noteToSend,
+          file: fileToSend,
+          fileName: fileToSend?.name,
+          duration: durToSend,
+          role: roleToSend,
+          activeScripts: activeScriptList,
+          errorMessage,
+          attempts: Math.max(1, attemptCount),
+          failedAt: Date.now(),
+          skipAudioExtraction: options?.skipAudioExtraction,
+        };
+        setFailedEvaluations((prev) => [failedItem, ...prev]);
+        if (!applyApiFailure(err, "eval")) {
+          setErrorBanner(errorMessage);
+        }
       }
     } finally {
       if (!isStale()) {
@@ -1179,6 +1276,225 @@ export default function App() {
     window.setTimeout(() => {
       void handleSubmitRef.current();
     }, 50);
+  };
+
+  const handleRetryFailedEvaluations = async () => {
+    if (submitting || failedEvaluations.length === 0) return;
+    if (!canEvaluate) {
+      setErrorBanner(MSG_NO_KEY);
+      return;
+    }
+
+    setErrorBanner(null);
+    setNoticeBanner(null);
+    setAudioFallbackPrompt(null);
+    setApiFailure(null);
+
+    const queue = [...failedEvaluations];
+    const total = queue.length;
+    const runId = ++activeRunIdRef.current;
+    const isStale = () => runId !== activeRunIdRef.current;
+    const onRunStatus = (message: string) => {
+      if (!isStale()) updateStatus(message);
+    };
+    const controller = new AbortController();
+    abortRef.current = controller;
+    attachTokenRef.current += 1;
+    setSubmitting(true);
+
+    let succeeded = 0;
+    let lastErr: unknown = null;
+    let lastErrorMessage: string | null = null;
+
+    try {
+      for (let i = 0; i < queue.length; i += 1) {
+        if (isStale() || controller.signal.aborted) break;
+        const item = queue[i];
+        lastDraftRef.current = {
+          text: item.rawInputText,
+          file: item.file,
+          duration: item.duration,
+        };
+        setPendingTurn({
+          type: "eval",
+          text: item.noteToSend,
+          fileName: item.fileName,
+          duration: item.duration,
+          fileKind: item.file
+            ? item.file.type.startsWith("audio/")
+              ? "audio"
+              : "video"
+            : undefined,
+        });
+        updateStatus(
+          total > 1
+            ? `Mengulang evaluasi gagal (${i + 1}/${total})...`
+            : "Mengulang evaluasi yang gagal..."
+        );
+
+        let mediaToSend: File | null = item.file;
+        const isVideoUpload = Boolean(
+          item.file &&
+            (item.file.type.startsWith("video/") ||
+              (!item.file.type && /\.(mp4|mov|webm|mkv)$/i.test(item.file.name)))
+        );
+        if (
+          !item.skipAudioExtraction &&
+          settings.fastModeAudioOnly &&
+          isVideoUpload &&
+          item.file &&
+          canUseDesktopAudioExtraction()
+        ) {
+          try {
+            const { isDesktopCapable, extractAudioOnDesktop } = await import(
+              "./services/audioExtractor"
+            );
+            if (isDesktopCapable()) {
+              onRunStatus("Mengekstrak audio dari video (Mode Cepat desktop)...");
+              mediaToSend = await extractAudioOnDesktop(item.file, {
+                onStatus: onRunStatus,
+                signal: controller.signal,
+              });
+            }
+          } catch (extractErr) {
+            if (controller.signal.aborted || isStale() || isAbortError(extractErr)) {
+              throw extractErr;
+            }
+            mediaToSend = item.file;
+          }
+        }
+
+        const activeScriptList =
+          item.activeScripts.length > 0
+            ? item.activeScripts
+            : scripts
+                .filter((s) => s.active)
+                .map((s) => ({ name: s.name, content: s.content }));
+
+        let itemAttemptCount = 0;
+        try {
+          let evaluation: EvaluationResult | null = null;
+          for (let retryIdx = 0; retryIdx <= MAX_EVAL_AUTO_RETRIES; retryIdx += 1) {
+            itemAttemptCount = retryIdx + 1;
+            try {
+              evaluation = await evaluateRoleplayDirect({
+                apiKey: geminiApiKeys[0],
+                apiKeys: geminiApiKeys,
+                media: mediaToSend,
+                mediaName: mediaToSend?.name,
+                mediaMimeType: mediaToSend?.type,
+                note: item.noteToSend,
+                role: item.role,
+                activeScripts: activeScriptList,
+                unitName: settings.unitName || "Unit Sukorame",
+                slaLimit: settings.slaLimit || "02:00",
+                durationHint: item.duration,
+                audioOnlyFastMode: settings.fastModeAudioOnly,
+                onStatus: onRunStatus,
+                signal: controller.signal,
+              });
+              break;
+            } catch (attemptErr) {
+              if (isStale() || controller.signal.aborted || isAbortError(attemptErr)) {
+                throw attemptErr;
+              }
+              if (retryIdx < MAX_EVAL_AUTO_RETRIES && isRetryableEvalError(attemptErr)) {
+                const delayMs = EVAL_RETRY_BACKOFF_MS[retryIdx] ?? 3500;
+                onRunStatus(
+                  `Server sedang padat, mencoba ulang (${retryIdx + 1}/${MAX_EVAL_AUTO_RETRIES})...`
+                );
+                await sleepWithSignal(delayMs, controller.signal);
+                if (isStale()) return;
+                continue;
+              }
+              throw attemptErr;
+            }
+          }
+          if (!evaluation) {
+            throw new Error("Evaluasi belum menghasilkan data. Silakan coba lagi.");
+          }
+          if (isStale() || controller.signal.aborted) break;
+
+          const now = Date.now();
+          const roleplayTitle = formatRoleplayTitle(evaluation.role || item.role);
+          const newSession: EvaluationSession = {
+            id: `sess-${now}-${i}`,
+            group: getGroupForTimestamp(now),
+            sidebarLabel: roleplayTitle,
+            headerTitle: roleplayTitle,
+            createdAt: now,
+            attachmentName: item.fileName,
+            attachmentDuration: item.duration || evaluation.duration,
+            attachmentKind: item.file
+              ? item.file.type.startsWith("audio/")
+                ? "audio"
+                : "video"
+              : "text",
+            selectedRole: evaluation.role || item.role,
+            userNote: item.noteToSend,
+            evaluation,
+            followUps: [],
+          };
+
+          setSessions((prev) => [newSession, ...prev]);
+          setActiveSessionId(newSession.id);
+          setFailedEvaluations((prev) => prev.filter((f) => f.id !== item.id));
+          succeeded += 1;
+        } catch (err) {
+          if (isStale() || controller.signal.aborted || isAbortError(err)) {
+            throw err;
+          }
+          lastErr = err;
+          lastErrorMessage =
+            err instanceof Error
+              ? err.message
+              : "Terjadi kesalahan saat mengevaluasi roleplay.";
+          setFailedEvaluations((prev) =>
+            prev.map((f) =>
+              f.id === item.id
+                ? {
+                    ...f,
+                    errorMessage: lastErrorMessage ?? f.errorMessage,
+                    attempts: f.attempts + Math.max(1, itemAttemptCount),
+                    failedAt: Date.now(),
+                  }
+                : f
+            )
+          );
+        }
+      }
+
+      if (isStale()) return;
+      if (succeeded === total) {
+        setNoticeBanner(
+          total === 1
+            ? "Evaluasi yang gagal berhasil diselesaikan."
+            : "Semua evaluasi yang gagal berhasil diselesaikan."
+        );
+      } else if (lastErr && !applyApiFailure(lastErr, "eval")) {
+        setErrorBanner(
+          lastErrorMessage ?? "Sebagian evaluasi masih belum berhasil."
+        );
+      }
+    } catch (err) {
+      if (isStale()) return;
+      if (controller.signal.aborted || isAbortError(err)) {
+        setNoticeBanner("Proses dihentikan.");
+      } else if (!applyApiFailure(err, "eval")) {
+        setErrorBanner(
+          err instanceof Error
+            ? err.message
+            : "Terjadi kesalahan saat mengulang evaluasi."
+        );
+      }
+    } finally {
+      if (!isStale()) {
+        lastDraftRef.current = null;
+        if (abortRef.current === controller) abortRef.current = null;
+        setPendingTurn(null);
+        setSubmitting(false);
+      }
+    }
   };
 
   const geminiCheckPrompt = useMemo(() => {
@@ -1718,6 +2034,47 @@ export default function App() {
                     className="text-[var(--text-secondary)] hover:text-danger"
                   >
                     <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {failedEvaluations.length > 0 && !submitting && (
+              <div
+                role="status"
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-[12px] bg-warning-tint border border-warning/25 text-on-warning-tint text-[13px] leading-[18px]"
+              >
+                <div className="min-w-0">
+                  <p className="font-semibold">
+                    {failedEvaluations.length === 1
+                      ? "1 evaluasi belum berhasil"
+                      : `${failedEvaluations.length} evaluasi belum berhasil`}
+                  </p>
+                  <p className="text-[12px] leading-[16px] opacity-90 truncate">
+                    {failedEvaluations
+                      .slice(0, 2)
+                      .map((f) => f.fileName || f.rawInputText || f.noteToSend)
+                      .join(", ")}
+                    {failedEvaluations.length > 2
+                      ? ` (+${failedEvaluations.length - 2} lainnya)`
+                      : ""}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setFailedEvaluations([])}
+                    className="px-2.5 py-1.5 rounded-[10px] bg-light-surface border border-light-border text-light-on-surface text-[12px] font-medium hover:bg-light-surface-subtle whitespace-nowrap"
+                  >
+                    Hapus
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleRetryFailedEvaluations()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] bg-primary text-on-primary text-[12px] font-medium hover:opacity-95 whitespace-nowrap"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Ulangi yang Gagal</span>
                   </button>
                 </div>
               </div>
