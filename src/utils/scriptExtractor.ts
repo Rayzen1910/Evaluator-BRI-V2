@@ -1,7 +1,6 @@
 import * as pdfjsLib from "pdfjs-dist";
 import pdfjsWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import mammoth from "mammoth";
-import * as XLSX from "xlsx";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
 
@@ -112,7 +111,8 @@ async function extractSpreadsheetText(file: File, ext: string): Promise<string> 
       `Ukuran file ${label} terlalu besar (maksimal 15 MB). Coba kecilkan atau bagi file terlebih dahulu.`
     );
   }
-  let workbook: XLSX.WorkBook;
+  const XLSX = await import("xlsx");
+  let workbook: ReturnType<typeof XLSX.read>;
   try {
     const arrayBuffer = await file.arrayBuffer();
     workbook = XLSX.read(arrayBuffer, { type: "array" });
