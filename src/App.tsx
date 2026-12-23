@@ -155,6 +155,13 @@ export default function App() {
 
   const [submitting, setSubmitting] = useState(false);
   const [submitLabel, setSubmitLabel] = useState("Menilai roleplay...");
+  const [pendingTurn, setPendingTurn] = useState<{
+    type: "eval" | "followup";
+    text: string;
+    fileName?: string;
+    duration?: string;
+    fileKind?: "video" | "audio";
+  } | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [noticeBanner, setNoticeBanner] = useState<string | null>(null);
 
@@ -429,23 +436,15 @@ export default function App() {
         setErrorBanner(MSG_NO_KEY);
         return;
       }
+      const userText = trimmed;
       const userMsgId = `fu-u-${Date.now()}`;
-      setSessions((prev) =>
-        prev.map((s) =>
-          s.id === activeSession.id
-            ? {
-                ...s,
-                followUps: [
-                  ...s.followUps,
-                  { id: userMsgId, sender: "user", text: trimmed, createdAt: Date.now() },
-                ],
-              }
-            : s
-        )
-      );
+      setPendingTurn({ type: "followup", text: userText });
       setComposerText("");
       setSubmitting(true);
       setSubmitLabel("Mencari jawaban dari hasil evaluasi...");
+      window.setTimeout(() => {
+        threadEndRef.current?.scrollIntoView({ behavior: "smooth" });
+      }, 50);
 
       const controller = new AbortController();
       abortRef.current = controller;
@@ -464,7 +463,7 @@ export default function App() {
               apiKey: geminiApiKeys[0],
               apiKeys: geminiApiKeys,
               evaluation: activeSession.evaluation,
-              question: trimmed,
+              question: userText,
               activeScripts: activeScriptList,
               onStatus: setSubmitLabel,
               signal: controller.signal,
@@ -475,7 +474,7 @@ export default function App() {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               session: activeSession,
-              question: trimmed,
+              question: userText,
               activeScripts: activeScriptList,
             }),
             signal: controller.signal,
@@ -496,7 +495,7 @@ export default function App() {
             apiKeys: freeAiApiKeys,
             session: activeSession,
             scripts: activeScriptList,
-            question: trimmed,
+            question: userText,
             onStatus: setSubmitLabel,
             signal: controller.signal,
           });
@@ -509,7 +508,7 @@ export default function App() {
               apiKeys: openRouterApiKeys,
               session: activeSession,
               scripts: activeScriptList,
-              question: trimmed,
+              question: userText,
               onStatus: setSubmitLabel,
               signal: controller.signal,
             });
@@ -542,6 +541,7 @@ export default function App() {
         }
 
         if (controller.signal.aborted) {
+          setComposerText(userText);
           setNoticeBanner("Proses dihentikan.");
           return;
         }
@@ -553,6 +553,7 @@ export default function App() {
                   ...s,
                   followUps: [
                     ...s.followUps,
+                    { id: userMsgId, sender: "user", text: userText, createdAt: Date.now() },
                     {
                       id: `fu-a-${Date.now()}`,
                       sender: "assistant",
@@ -568,6 +569,7 @@ export default function App() {
           threadEndRef.current?.scrollIntoView({ behavior: "smooth" });
         }, 80);
       } catch (err) {
+        setComposerText(userText);
         if (controller.signal.aborted || isAbortError(err)) {
           setNoticeBanner("Proses dihentikan.");
         } else {
@@ -579,6 +581,7 @@ export default function App() {
         }
       } finally {
         if (abortRef.current === controller) abortRef.current = null;
+        setPendingTurn(null);
         setSubmitting(false);
       }
       return;
@@ -600,21 +603,40 @@ export default function App() {
       setErrorBanner(MSG_NO_KEY);
       return;
     }
+
+    const fileToSend = attachedFile;
+    const durToSend = attachedDuration;
+    const rawInputText = trimmed;
+    const noteToSend = trimmed || "Tolong evaluasi roleplay ini sesuai skrip aktif BRI.";
+    const roleToSend = selectedRole;
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    setPendingTurn({
+      type: "eval",
+      text: noteToSend,
+      fileName: fileToSend?.name,
+      duration: durToSend,
+      fileKind: fileToSend
+        ? fileToSend.type.startsWith("audio/")
+          ? "audio"
+          : "video"
+        : undefined,
+    });
+    setComposerText("");
+    setAttachedFile(null);
+    setAttachedDuration(undefined);
     setSubmitting(true);
     setSubmitLabel(
-      attachedFile
+      fileToSend
         ? settings.fastModeAudioOnly
           ? "Menilai suara & skrip aktif..."
           : "Menganalisis video, suara & skrip aktif..."
         : "Menilai skenario berdasarkan skrip aktif..."
     );
-
-    const fileToSend = attachedFile;
-    const durToSend = attachedDuration;
-    const noteToSend = trimmed || "Tolong evaluasi roleplay ini sesuai skrip aktif BRI.";
-    const roleToSend = selectedRole;
-    const controller = new AbortController();
-    abortRef.current = controller;
+    window.setTimeout(() => {
+      threadEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    }, 50);
 
     try {
       const activeScriptList = scripts
@@ -665,6 +687,9 @@ export default function App() {
         evaluation = data.evaluation as EvaluationResult;
       }
       if (controller.signal.aborted) {
+        setComposerText(rawInputText);
+        setAttachedFile(fileToSend);
+        setAttachedDuration(durToSend);
         setNoticeBanner("Proses dihentikan.");
         return;
       }
@@ -691,10 +716,13 @@ export default function App() {
 
       setSessions((prev) => [newSession, ...prev]);
       setActiveSessionId(newSession.id);
-      setComposerText("");
-      setAttachedFile(null);
-      setAttachedDuration(undefined);
+      window.setTimeout(() => {
+        threadEndRef.current?.scrollIntoView({ behavior: "smooth" });
+      }, 80);
     } catch (err) {
+      setComposerText(rawInputText);
+      setAttachedFile(fileToSend);
+      setAttachedDuration(durToSend);
       if (controller.signal.aborted || isAbortError(err)) {
         setNoticeBanner("Proses dihentikan.");
       } else {
@@ -706,6 +734,7 @@ export default function App() {
       }
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
+      setPendingTurn(null);
       setSubmitting(false);
     }
   };
@@ -859,7 +888,7 @@ export default function App() {
             </div>
           )}
 
-          {!activeSession ? (
+          {!activeSession && !pendingTurn ? (
             <div className="flex flex-col justify-center gap-4">
               <div className="flex flex-col gap-1 max-w-xl">
                 <h2 className="font-title text-[20px] leading-[28px] font-semibold tracking-[-0.2px] text-light-on-surface">
@@ -945,84 +974,126 @@ export default function App() {
               </div>
             </div>
           ) : (
-            <>
-              {/* User Message Bubble (Right-aligned) */}
-              <div className="flex justify-end">
-                <div className="max-w-lg bg-primary-tint text-on-primary-tint rounded-[12px] px-4 py-3 flex flex-col gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    {activeSession.attachmentName && (
-                      <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-[10px] bg-light-surface border border-light-border text-light-on-surface">
-                        {activeSession.attachmentKind === "audio" ? (
-                          <AudioLines className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
-                        ) : (
-                          <Video className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
-                        )}
-                        <span className="text-[12px] leading-[16px] font-medium truncate max-w-[200px]">
-                          {activeSession.attachmentName}
-                        </span>
-                        {activeSession.attachmentDuration && (
-                          <>
-                            <span className="text-light-on-surface-muted" aria-hidden="true">
-                              •
-                            </span>
-                            <span className="font-mono text-[12px] leading-[16px] font-medium tabular-nums text-light-on-surface-muted">
-                              {activeSession.attachmentDuration}
-                            </span>
-                          </>
-                        )}
-                      </div>
-                    )}
-                    <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-light-surface text-primary border border-light-border text-[12px] leading-[14px] font-semibold">
-                      {activeSession.selectedRole}
-                    </span>
+            activeSession && (
+              <>
+                {/* User Message Bubble (Right-aligned) */}
+                <div className="flex justify-end">
+                  <div className="max-w-lg bg-primary-tint text-on-primary-tint rounded-[12px] px-4 py-3 flex flex-col gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {activeSession.attachmentName && (
+                        <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-[10px] bg-light-surface border border-light-border text-light-on-surface">
+                          {activeSession.attachmentKind === "audio" ? (
+                            <AudioLines className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
+                          ) : (
+                            <Video className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
+                          )}
+                          <span className="text-[12px] leading-[16px] font-medium truncate max-w-[200px]">
+                            {activeSession.attachmentName}
+                          </span>
+                          {activeSession.attachmentDuration && (
+                            <>
+                              <span className="text-light-on-surface-muted" aria-hidden="true">
+                                •
+                              </span>
+                              <span className="font-mono text-[12px] leading-[16px] font-medium tabular-nums text-light-on-surface-muted">
+                                {activeSession.attachmentDuration}
+                              </span>
+                            </>
+                          )}
+                        </div>
+                      )}
+                      <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-light-surface text-primary border border-light-border text-[12px] leading-[14px] font-semibold">
+                        {activeSession.selectedRole}
+                      </span>
+                    </div>
+                    <p className="text-[14px] leading-[22px] text-on-primary-tint text-pretty">
+                      {activeSession.userNote}
+                    </p>
                   </div>
-                  <p className="text-[14px] leading-[22px] text-on-primary-tint text-pretty">
-                    {activeSession.userNote}
+                </div>
+
+                {/* Assistant Structured Audit Card (Left-aligned) */}
+                <div className="flex flex-col gap-2">
+                  <EvaluationCard
+                    session={activeSession}
+                    onCopyWa={() => void handleCopyWa("card")}
+                    waCopied={cardWaCopied}
+                    onOpenGeminiCheck={() => setGeminiCheckOpen(true)}
+                  />
+                  <p className="text-[12px] leading-[16px] font-medium text-light-on-surface-muted pl-1">
+                    Ada yang mau ditanyakan dari video ini? Tulis di bawah.
                   </p>
                 </div>
-              </div>
 
-              {/* Assistant Structured Audit Card (Left-aligned) */}
-              <div className="flex flex-col gap-2">
-                <EvaluationCard
-                  session={activeSession}
-                  onCopyWa={() => void handleCopyWa("card")}
-                  waCopied={cardWaCopied}
-                  onOpenGeminiCheck={() => setGeminiCheckOpen(true)}
-                />
-                <p className="text-[12px] leading-[16px] font-medium text-light-on-surface-muted pl-1">
-                  Ada yang mau ditanyakan dari video ini? Tulis di bawah.
+                {/* Follow-up Q&A Thread */}
+                {activeSession.followUps.map((msg) =>
+                  msg.sender === "user" ? (
+                    <div key={msg.id} className="flex justify-end">
+                      <div className="max-w-lg bg-primary-tint text-on-primary-tint rounded-[12px] px-4 py-3">
+                        <p className="text-[14px] leading-[22px] text-on-primary-tint text-pretty">
+                          {msg.text}
+                        </p>
+                      </div>
+                    </div>
+                  ) : (
+                    <div key={msg.id} className="flex justify-start">
+                      <div className="max-w-prose">
+                        <RichTextWithTimestamps
+                          text={msg.text}
+                          className="text-[14px] leading-[22px] text-light-on-surface text-pretty"
+                        />
+                      </div>
+                    </div>
+                  )
+                )}
+              </>
+            )
+          )}
+
+          {pendingTurn && (
+            <div className="flex justify-end">
+              <div className="max-w-lg bg-primary-tint text-on-primary-tint rounded-[12px] px-4 py-3 flex flex-col gap-2">
+                {pendingTurn.fileName && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-[10px] bg-light-surface border border-light-border text-light-on-surface">
+                      {pendingTurn.fileKind === "audio" ? (
+                        <AudioLines className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
+                      ) : (
+                        <Video className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
+                      )}
+                      <span className="text-[12px] leading-[16px] font-medium truncate max-w-[200px]">
+                        {pendingTurn.fileName}
+                      </span>
+                      {pendingTurn.duration && (
+                        <>
+                          <span className="text-light-on-surface-muted" aria-hidden="true">
+                            •
+                          </span>
+                          <span className="font-mono text-[12px] leading-[16px] font-medium tabular-nums text-light-on-surface-muted">
+                            {pendingTurn.duration}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                )}
+                <p className="text-[14px] leading-[22px] text-on-primary-tint text-pretty">
+                  {pendingTurn.text}
                 </p>
               </div>
-
-              {/* Follow-up Q&A Thread */}
-              {activeSession.followUps.map((msg) =>
-                msg.sender === "user" ? (
-                  <div key={msg.id} className="flex justify-end">
-                    <div className="max-w-lg bg-primary-tint text-on-primary-tint rounded-[12px] px-4 py-3">
-                      <p className="text-[14px] leading-[22px] text-on-primary-tint text-pretty">
-                        {msg.text}
-                      </p>
-                    </div>
-                  </div>
-                ) : (
-                  <div key={msg.id} className="flex justify-start">
-                    <div className="max-w-prose">
-                      <RichTextWithTimestamps
-                        text={msg.text}
-                        className="text-[14px] leading-[22px] text-light-on-surface text-pretty"
-                      />
-                    </div>
-                  </div>
-                )
-              )}
-            </>
+            </div>
           )}
 
           {submitting && (
-            <div className="flex items-center gap-3 px-4 py-3 rounded-[12px] bg-light-surface border border-light-border text-[14px] text-light-on-surface-muted">
-              <Loader2 className="w-4 h-4 text-primary animate-spin shrink-0" aria-hidden="true" />
-              <span>{submitLabel}</span>
+            <div className="flex justify-start">
+              <div className="inline-flex items-center gap-3 px-4 py-3 rounded-[12px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[14px] text-[var(--text-secondary)]">
+                <span className="inline-flex items-center gap-1 shrink-0" aria-hidden="true">
+                  <span className="w-1.5 h-1.5 rounded-full bg-primary animate-bounce [animation-delay:-0.3s]" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-primary animate-bounce [animation-delay:-0.15s]" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-primary animate-bounce" />
+                </span>
+                <span>{submitLabel}</span>
+              </div>
             </div>
           )}
 
