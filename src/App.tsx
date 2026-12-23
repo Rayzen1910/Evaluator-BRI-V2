@@ -171,6 +171,49 @@ export default function App() {
   const mediaInputRef = useRef<HTMLInputElement | null>(null);
   const threadEndRef = useRef<HTMLDivElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const lastStatusChangeRef = useRef<number>(Date.now());
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+
+  const updateStatus = (message: string) => {
+    lastStatusChangeRef.current = Date.now();
+    setSubmitLabel(message);
+  };
+
+  useEffect(() => {
+    if (!submitting) {
+      setElapsedSeconds(0);
+      return;
+    }
+    const startedAt = Date.now();
+    lastStatusChangeRef.current = startedAt;
+    setElapsedSeconds(0);
+
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      const totalSec = Math.floor((now - startedAt) / 1000);
+      setElapsedSeconds(totalSec);
+
+      if (pendingTurn?.type === "eval" && pendingTurn.fileName) {
+        const idleMs = now - lastStatusChangeRef.current;
+        if (totalSec >= 40 && idleMs >= 15000) {
+          setSubmitLabel((prev) =>
+            prev === "Tinggal merapikan transkrip & format WhatsApp-nya nih..."
+              ? prev
+              : "Tinggal merapikan transkrip & format WhatsApp-nya nih..."
+          );
+        } else if (totalSec >= 20 && idleMs >= 15000) {
+          setSubmitLabel((prev) =>
+            prev === "Masih ngecek salam, checklist, sama waktu layanan (SLA), bentar ya..." ||
+            prev === "Tinggal merapikan transkrip & format WhatsApp-nya nih..."
+              ? prev
+              : "Masih ngecek salam, checklist, sama waktu layanan (SLA), bentar ya..."
+          );
+        }
+      }
+    }, 1000);
+
+    return () => window.clearInterval(timer);
+  }, [submitting, pendingTurn?.type, pendingTurn?.fileName]);
 
   const isAbortError = (err: unknown): boolean => {
     if (err instanceof Error) {
@@ -437,7 +480,7 @@ export default function App() {
             evaluation: activeSession.evaluation,
             question: userText,
             activeScripts: activeScriptList,
-            onStatus: setSubmitLabel,
+            onStatus: updateStatus,
             signal: controller.signal,
           });
         };
@@ -452,7 +495,7 @@ export default function App() {
             session: activeSession,
             scripts: activeScriptList,
             question: userText,
-            onStatus: setSubmitLabel,
+            onStatus: updateStatus,
             signal: controller.signal,
           });
         };
@@ -465,18 +508,20 @@ export default function App() {
               session: activeSession,
               scripts: activeScriptList,
               question: userText,
-              onStatus: setSubmitLabel,
+              onStatus: updateStatus,
               signal: controller.signal,
             });
           } catch (err) {
             if (controller.signal.aborted || isAbortError(err)) throw err;
             if (freeAiApiKeys.length > 0) {
+              updateStatus("NVIDIA Nemotron 3.5 lagi sibuk, pindah ke FreeAI ya...");
               try {
                 answer = await answerWithFreeAi();
               } catch (freeAiErr) {
                 if (controller.signal.aborted || isAbortError(freeAiErr)) {
                   throw freeAiErr;
                 }
+                updateStatus("FreeAI lagi sibuk, pindah ke Gemini 4 Hydrogen ya...");
                 answer = await answerWithGemini();
               }
             } else {
@@ -490,6 +535,7 @@ export default function App() {
             if (controller.signal.aborted || isAbortError(freeAiErr)) {
               throw freeAiErr;
             }
+            updateStatus("FreeAI lagi sibuk, pindah ke Gemini 4 Hydrogen ya...");
             answer = await answerWithGemini();
           }
         } else {
@@ -614,7 +660,7 @@ export default function App() {
         slaLimit: settings.slaLimit || "02:00",
         durationHint: durToSend,
         audioOnlyFastMode: settings.fastModeAudioOnly,
-        onStatus: setSubmitLabel,
+        onStatus: updateStatus,
         signal: controller.signal,
       });
       if (controller.signal.aborted) {
@@ -1023,7 +1069,11 @@ export default function App() {
                   <span className="w-1.5 h-1.5 rounded-full bg-primary animate-bounce [animation-delay:-0.15s]" />
                   <span className="w-1.5 h-1.5 rounded-full bg-primary animate-bounce" />
                 </span>
-                <span>{submitLabel}</span>
+                <span className="min-w-0">{submitLabel}</span>
+                <span className="font-mono text-[12px] leading-[16px] tabular-nums text-[var(--text-secondary)]/80 shrink-0 pl-1 border-l border-[var(--border-subtle)]">
+                  {String(Math.floor(elapsedSeconds / 60)).padStart(2, "0")}:
+                  {String(elapsedSeconds % 60).padStart(2, "0")}
+                </span>
               </div>
             </div>
           )}

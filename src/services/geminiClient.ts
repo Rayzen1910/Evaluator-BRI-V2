@@ -13,6 +13,26 @@ export const GEMINI_MODEL_CHAIN = [
   "gemini-3.6-flash",
 ] as const;
 
+/** Ubah nama teknis model menjadi nama ramah untuk tampilan status. */
+export function friendlyModelName(model: string): string {
+  switch (model) {
+    case "gemini-4-hydrogen":
+      return "Gemini 4 Hydrogen";
+    case "gemini-helium":
+      return "Gemini Helium";
+    case "gemini-3.8-flash":
+      return "Gemini 3.8 Flash";
+    case "gemini-3.6-flash":
+      return "Gemini 3.6 Flash";
+    case "nvidia/nemotron-3.5-lightning:free":
+      return "NVIDIA Nemotron 3.5";
+    case "auto/coding:free":
+      return "FreeAI";
+    default:
+      return model;
+  }
+}
+
 export interface CallWithModelFallbackOptions {
   perModelTimeoutMs?: number;
   onStatus?: (message: string) => void;
@@ -324,6 +344,10 @@ async function callWithKeyAndModelFallback<T>(
       if (options?.signal?.aborted) throw new Error(MSG_CANCELLED);
       const model = GEMINI_MODEL_CHAIN[i];
       const isLastModel = i === GEMINI_MODEL_CHAIN.length - 1;
+      const currentModelName = friendlyModelName(model);
+      const nextModelName = !isLastModel
+        ? friendlyModelName(GEMINI_MODEL_CHAIN[i + 1])
+        : currentModelName;
       try {
         const result = await withTimeout(fn(key, model), perModelTimeoutMs);
         return { result, modelUsed: model, keyUsed: key };
@@ -335,7 +359,9 @@ async function callWithKeyAndModelFallback<T>(
 
         if (isAuthError(err)) {
           if (hasNextKey) {
-            options?.onStatus?.(MSG_BUSY_RETRYING);
+            options?.onStatus?.(
+              `Kuota kunci #${keyIndex + 1} penuh, lanjut pakai kunci #${keyIndex + 2} (${currentModelName})...`
+            );
             break;
           }
           throw toPlainError(err);
@@ -344,15 +370,21 @@ async function callWithKeyAndModelFallback<T>(
 
         if (isRetryableError(err)) {
           if (isQuotaOrRateLimitError(err) && hasNextKey) {
-            options?.onStatus?.(MSG_BUSY_RETRYING);
+            options?.onStatus?.(
+              `Kuota kunci #${keyIndex + 1} penuh, lanjut pakai kunci #${keyIndex + 2} (${currentModelName})...`
+            );
             break;
           }
           if (!isLastModel) {
-            options?.onStatus?.(MSG_BUSY_RETRYING);
+            options?.onStatus?.(
+              `${currentModelName} lagi padat, pindah ke ${nextModelName} ya...`
+            );
             continue;
           }
           if (hasNextKey) {
-            options?.onStatus?.(MSG_BUSY_RETRYING);
+            options?.onStatus?.(
+              `Kuota kunci #${keyIndex + 1} penuh, lanjut pakai kunci #${keyIndex + 2} (${friendlyModelName(GEMINI_MODEL_CHAIN[0])})...`
+            );
             break;
           }
           throw new Error(MSG_BUSY_FINAL);
@@ -437,7 +469,7 @@ async function uploadMediaAndWaitReady(
 ): Promise<UploadedMedia> {
   const kindWord = mimeType.startsWith("audio/") ? "audio" : "video";
   if (signal?.aborted) throw new Error(MSG_CANCELLED);
-  onStatus?.(`Mengunggah ${kindWord}...`);
+  onStatus?.("Oke, videonya diterima! Lagi diunggah dulu ya...");
 
   const fileToUpload =
     media instanceof File && media.type
@@ -469,7 +501,7 @@ async function uploadMediaAndWaitReady(
   }
   if (!fileName) throw new Error(MSG_FILE_FAILED);
 
-  onStatus?.(`Menyiapkan ${kindWord}...`);
+  onStatus?.("Video sudah masuk, lagi disiapkan biar suara & gambarnya kebaca jelas...");
   const deadline = Date.now() + MAX_WAIT_READY_MS;
   for (;;) {
     if (signal?.aborted) throw new Error(MSG_CANCELLED);
@@ -797,11 +829,17 @@ export async function evaluateRoleplayDirect(
       keyInputContent.push({ type: "text", text: dynamicPrompt });
 
       if (params.signal?.aborted) throw new Error(MSG_CANCELLED);
-      params.onStatus?.("Sedang menilai roleplay...");
+      params.onStatus?.(
+        `Lagi dengerin percakapan & nyocokin skrip pakai ${friendlyModelName(GEMINI_MODEL_CHAIN[0])}...`
+      );
 
       for (let i = 0; i < GEMINI_MODEL_CHAIN.length; i++) {
         const model = GEMINI_MODEL_CHAIN[i];
         const isLastModel = i === GEMINI_MODEL_CHAIN.length - 1;
+        const currentModelName = friendlyModelName(model);
+        const nextModelName = !isLastModel
+          ? friendlyModelName(GEMINI_MODEL_CHAIN[i + 1])
+          : currentModelName;
         try {
           const result = await withTimeout(
             (async () => {
@@ -839,7 +877,9 @@ export async function evaluateRoleplayDirect(
 
           if (isAuthError(err)) {
             if (hasNextKey) {
-              params.onStatus?.(MSG_BUSY_RETRYING);
+              params.onStatus?.(
+                `Kuota kunci #${keyIndex + 1} penuh, lanjut pakai kunci #${keyIndex + 2} (${currentModelName})...`
+              );
               break;
             }
             throw toPlainError(err);
@@ -848,15 +888,21 @@ export async function evaluateRoleplayDirect(
 
           if (isRetryableError(err)) {
             if (isQuotaOrRateLimitError(err) && hasNextKey) {
-              params.onStatus?.(MSG_BUSY_RETRYING);
+              params.onStatus?.(
+                `Kuota kunci #${keyIndex + 1} penuh, lanjut pakai kunci #${keyIndex + 2} (${currentModelName})...`
+              );
               break;
             }
             if (!isLastModel) {
-              params.onStatus?.(MSG_BUSY_RETRYING);
+              params.onStatus?.(
+                `${currentModelName} lagi padat, pindah ke ${nextModelName} ya...`
+              );
               continue;
             }
             if (hasNextKey) {
-              params.onStatus?.(MSG_BUSY_RETRYING);
+              params.onStatus?.(
+                `Kuota kunci #${keyIndex + 1} penuh, lanjut pakai kunci #${keyIndex + 2} (${friendlyModelName(GEMINI_MODEL_CHAIN[0])})...`
+              );
               break;
             }
             throw new Error(MSG_BUSY_FINAL);
@@ -874,7 +920,9 @@ export async function evaluateRoleplayDirect(
       const canRotateAfterUploadError =
         hasNextKey && (message === MSG_KEY_INVALID || message === MSG_BUSY_FINAL);
       if (canRotateAfterUploadError) {
-        params.onStatus?.(MSG_BUSY_RETRYING);
+        params.onStatus?.(
+          `Kuota kunci #${keyIndex + 1} penuh, lanjut pakai kunci #${keyIndex + 2} (${friendlyModelName(GEMINI_MODEL_CHAIN[0])})...`
+        );
         continue;
       }
       throw err;
@@ -957,7 +1005,9 @@ export async function followUpDirect(
     question,
   ].join("\n");
 
-  params.onStatus?.("Mencari jawaban dari hasil penilaian...");
+  params.onStatus?.(
+    `Lagi nyiapin jawaban pakai ${friendlyModelName(GEMINI_MODEL_CHAIN[0])}...`
+  );
 
   const { result } = await callWithKeyAndModelFallback(
     apiKeys,
@@ -1051,6 +1101,10 @@ export async function followUpWithOpenRouter(
   for (let keyIndex = 0; keyIndex < apiKeys.length; keyIndex++) {
     const apiKey = apiKeys[keyIndex];
     const hasNextKey = keyIndex < apiKeys.length - 1;
+    const orName = friendlyModelName(OPENROUTER_NEMOTRON_MODEL);
+    if (keyIndex === 0) {
+      params.onStatus?.(`Lagi nyiapin jawaban pakai ${orName}...`);
+    }
 
     // Gabungkan sinyal pemanggil dengan batas waktu agar tidak menggantung.
     const controller = new AbortController();
@@ -1088,7 +1142,9 @@ export async function followUpWithOpenRouter(
         if (timedOut) {
           lastError = new Error(MSG_OPENROUTER_RATE_LIMIT);
           if (hasNextKey) {
-            params.onStatus?.(MSG_BUSY_RETRYING);
+            params.onStatus?.(
+              `Kuota kunci #${keyIndex + 1} penuh, lanjut pakai kunci #${keyIndex + 2} (${orName})...`
+            );
             continue;
           }
           throw lastError;
@@ -1109,7 +1165,9 @@ export async function followUpWithOpenRouter(
         if (response.status === 401 || response.status === 403) {
           lastError = new Error(MSG_OPENROUTER_KEY_INVALID);
           if (hasNextKey) {
-            params.onStatus?.(MSG_BUSY_RETRYING);
+            params.onStatus?.(
+              `Kuota kunci #${keyIndex + 1} penuh, lanjut pakai kunci #${keyIndex + 2} (${orName})...`
+            );
             continue;
           }
           throw lastError;
@@ -1123,7 +1181,9 @@ export async function followUpWithOpenRouter(
         ) {
           lastError = new Error(MSG_OPENROUTER_RATE_LIMIT);
           if (hasNextKey) {
-            params.onStatus?.(MSG_BUSY_RETRYING);
+            params.onStatus?.(
+              `Kuota kunci #${keyIndex + 1} penuh, lanjut pakai kunci #${keyIndex + 2} (${orName})...`
+            );
             continue;
           }
           throw lastError;
@@ -1231,6 +1291,10 @@ export async function followUpWithFreeAi(
   for (let keyIndex = 0; keyIndex < apiKeys.length; keyIndex++) {
     const apiKey = apiKeys[keyIndex];
     const hasNextKey = keyIndex < apiKeys.length - 1;
+    const freeAiName = friendlyModelName(FREEAI_MODEL);
+    if (keyIndex === 0) {
+      params.onStatus?.(`Lagi nyiapin jawaban pakai ${freeAiName}...`);
+    }
 
     const controller = new AbortController();
     let timedOut = false;
@@ -1267,7 +1331,9 @@ export async function followUpWithFreeAi(
         if (timedOut) {
           lastError = new Error(MSG_FREEAI_RATE_LIMIT);
           if (hasNextKey) {
-            params.onStatus?.(MSG_BUSY_RETRYING);
+            params.onStatus?.(
+              `Kuota kunci #${keyIndex + 1} penuh, lanjut pakai kunci #${keyIndex + 2} (${freeAiName})...`
+            );
             continue;
           }
           throw lastError;
@@ -1287,7 +1353,9 @@ export async function followUpWithFreeAi(
         if (response.status === 401 || response.status === 403) {
           lastError = new Error(MSG_FREEAI_KEY_INVALID);
           if (hasNextKey) {
-            params.onStatus?.(MSG_BUSY_RETRYING);
+            params.onStatus?.(
+              `Kuota kunci #${keyIndex + 1} penuh, lanjut pakai kunci #${keyIndex + 2} (${freeAiName})...`
+            );
             continue;
           }
           throw lastError;
@@ -1302,7 +1370,9 @@ export async function followUpWithFreeAi(
         ) {
           lastError = new Error(MSG_FREEAI_RATE_LIMIT);
           if (hasNextKey) {
-            params.onStatus?.(MSG_BUSY_RETRYING);
+            params.onStatus?.(
+              `Kuota kunci #${keyIndex + 1} penuh, lanjut pakai kunci #${keyIndex + 2} (${freeAiName})...`
+            );
             continue;
           }
           throw lastError;
