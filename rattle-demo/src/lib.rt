@@ -1,0 +1,9 @@
+#![targets("x86_64-linux")]
+
+#[total]
+pub fn add_bounded(a: u32, b: u32) -> u32
+    requires { a + b < 2 ^ 32 }
+    ensures { result ≡ specs.add_bounded_spec a b }
+{
+    a + b
+}

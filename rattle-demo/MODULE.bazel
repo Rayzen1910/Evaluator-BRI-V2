@@ -1,0 +1,25 @@
+# Demo ini adalah Bazel module luar yang memakai rules Rattle, mengikuti
+# contoh resmi rattle/tests/outside/MODULE.bazel di repository Rattle:
+# bazel_dep tanpa versi, karena folder `rattle/` di repository resmi
+# mendeklarasikan module(name = "rattle") tanpa versi.
+#
+# Evidence (github.com/anthropics/rattle, main):
+#   rattle/tests/outside/MODULE.bazel:
+#     bazel_dep(name = "rattle")
+#     local_path_override(
+#         module_name = "rattle",
+#         path = "../..",  # rattle/tests/outside -> rattle/
+#     )
+#
+# Path di bawah HARUS diarahkan ke folder `rattle/` dari clone lokal
+# repository Rattle di mesin yang menjalankan build; nilai "../rattle"
+# adalah asumsi layout sibling dan belum tentu cocok di mesin ini.
+
+bazel_dep(name = "rattle")
+
+local_path_override(
+    module_name = "rattle",
+    # Arahkan ke folder `rattle/` dari clone lokal repository Rattle
+    # di mesin yang menjalankan build sebelum memakai file ini.
+    path = "../rattle",
+)
