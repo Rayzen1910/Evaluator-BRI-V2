@@ -19,6 +19,7 @@ import {
   AppSettings,
   EvaluationResult,
   EvaluationSession,
+  FollowUpMessage,
   HealthStatus,
   RoleOption,
   ScriptFile,
@@ -38,7 +39,6 @@ import {
 } from "./utils/formatters";
 import {
   ApiFailureBanner,
-  ApiKeyBanner,
   type ApiFailureKind,
 } from "./components/ApiKeyBanner";
 import { getApiErrorKind } from "./services/apiErrors";
@@ -63,6 +63,10 @@ import {
 
 const MSG_NO_KEY =
   "Kunci Gemini belum diisi. Silakan isi dulu di Pengaturan, lalu coba lagi.";
+const MSG_NO_KEY_REPLY =
+  "API Key belum dipasang. Aku belum bisa memproses pesanmu. Silakan pasang API Key melalui Pengaturan terlebih dahulu. Setelah selesai, kamu bisa mengirim pesan kembali.";
+const MSG_KEY_SAVED =
+  "API Key berhasil disimpan. Sekarang kamu bisa mengirim pesan kembali.";
 const MAX_EVAL_SCRIPTS = 10;
 const ALLOWED_MEDIA_EXTENSIONS = /\.(mp4|mov|webm|mkv|mp3|wav|m4a|ogg|aac)$/i;
 const MSG_UNSUPPORTED_MEDIA =
@@ -181,7 +185,7 @@ export default function App() {
 
   const [modalOpen, setModalOpen] = useState(false);
   const [modalTab, setModalTab] = useState<"skrip" | "pengaturan">("skrip");
-  const [apiKeyBannerDismissed, setApiKeyBannerDismissed] = useState(false);
+  const [localMessages, setLocalMessages] = useState<FollowUpMessage[]>([]);
   const [settingsCategoryRequest, setSettingsCategoryRequest] =
     useState<"kunci" | null>(null);
   const [geminiCheckOpen, setGeminiCheckOpen] = useState(false);
@@ -416,15 +420,6 @@ export default function App() {
   );
   const hasDirectKey = geminiApiKeys.length > 0;
   const canEvaluate = hasDirectKey;
-  const showApiKeyBanner = !canEvaluate && !apiKeyBannerDismissed;
-
-  // A key being added clears any earlier dismissal, so removing it again
-  // in the same session surfaces the banner once more.
-  useEffect(() => {
-    if (hasDirectKey) {
-      setApiKeyBannerDismissed(false);
-    }
-  }, [hasDirectKey]);
 
   // Konfigurasi API Key berubah (mis. diperbaiki di Pengaturan): banner
   // kegagalan lama tidak lagi relevan.
@@ -438,20 +433,16 @@ export default function App() {
     [geminiApiKeys, openRouterApiKeys, freeAiApiKeys]
   );
   const firstFingerprintRef = useRef(apiKeysFingerprint);
+  const prevHasDirectKeyRef = useRef(hasDirectKey);
   useEffect(() => {
     if (firstFingerprintRef.current === apiKeysFingerprint) return;
     firstFingerprintRef.current = apiKeysFingerprint;
     setApiFailure(null);
-  }, [apiKeysFingerprint]);
-
-  const handleDismissApiKeyBanner = () => {
-    setApiKeyBannerDismissed(true);
-    window.requestAnimationFrame(() => {
-      document
-        .getElementById("composer-input")
-        ?.focus({ preventScroll: true });
-    });
-  };
+    if (!prevHasDirectKeyRef.current && hasDirectKey) {
+      setNoticeBanner(MSG_KEY_SAVED);
+    }
+    prevHasDirectKeyRef.current = hasDirectKey;
+  }, [apiKeysFingerprint, hasDirectKey]);
   const localHealth: HealthStatus = useMemo(
     () => ({
       ok: hasDirectKey,
@@ -603,6 +594,61 @@ export default function App() {
     }
   };
 
+  const scrollThreadToBottom = (behavior: ScrollBehavior = "smooth") => {
+    window.setTimeout(() => {
+      window.requestAnimationFrame(() => {
+        threadEndRef.current?.scrollIntoView({ behavior, block: "end" });
+      });
+    }, 40);
+  };
+
+  const pushNoKeyReply = (opts: {
+    text: string;
+    file: File | null;
+    duration?: string;
+    targetSessionId: string | null;
+  }) => {
+    const now = Date.now();
+    const attachmentKind: "video" | "audio" | undefined = opts.file
+      ? opts.file.type.startsWith("audio/") ||
+        /\.(mp3|wav|m4a|ogg|aac)$/i.test(opts.file.name)
+        ? "audio"
+        : "video"
+      : undefined;
+    const userMsg: FollowUpMessage = {
+      id: `local-u-${now}-${Math.random().toString(36).slice(2, 6)}`,
+      sender: "user",
+      text: opts.text,
+      createdAt: now,
+      attachmentName: opts.file?.name,
+      attachmentDuration: opts.duration,
+      attachmentKind,
+    };
+    const assistantMsg: FollowUpMessage = {
+      id: `local-a-${now + 1}-${Math.random().toString(36).slice(2, 6)}`,
+      sender: "assistant",
+      text: MSG_NO_KEY_REPLY,
+      createdAt: now + 1,
+      action: "open_api_settings",
+    };
+    if (opts.targetSessionId) {
+      setSessions((prev) =>
+        prev.map((s) =>
+          s.id === opts.targetSessionId
+            ? { ...s, followUps: [...s.followUps, userMsg, assistantMsg] }
+            : s
+        )
+      );
+    } else {
+      setLocalMessages((prev) => [...prev, userMsg, assistantMsg]);
+    }
+    attachTokenRef.current += 1;
+    setComposerText("");
+    setAttachedFile(null);
+    setAttachedDuration(undefined);
+    scrollThreadToBottom("smooth");
+  };
+
   const handleNewEvaluation = () => {
     lastDraftRef.current = null;
     activeRunIdRef.current += 1;
@@ -612,6 +658,7 @@ export default function App() {
     setPendingTurn(null);
     setSubmitting(false);
     setActiveSessionId(null);
+    setLocalMessages([]);
     setErrorBanner(null);
     setNoticeBanner(null);
     setAudioFallbackPrompt(null);
@@ -663,12 +710,20 @@ export default function App() {
     setAudioFallbackPrompt(null);
     setApiFailure(null);
 
+    // If API Key is not configured, reply locally in the chat thread instead of calling any API.
+    if (!canEvaluate) {
+      const targetSessionId = activeSession ? activeSession.id : null;
+      pushNoKeyReply({
+        text: trimmed || (attachedFile ? "Lampiran dikirim." : ""),
+        file: attachedFile,
+        duration: attachedDuration,
+        targetSessionId,
+      });
+      return;
+    }
+
     // If inside an active session AND no new media attached -> send follow-up Q&A
     if (activeSession && !attachedFile) {
-      if (!canEvaluate) {
-        setErrorBanner(MSG_NO_KEY);
-        return;
-      }
       const userText = trimmed;
       const userMsgId = `fu-u-${Date.now()}`;
       lastDraftRef.current = { text: userText };
@@ -832,10 +887,6 @@ export default function App() {
     }
 
     // Otherwise -> run a NEW roleplay evaluation
-    if (!canEvaluate) {
-      setErrorBanner(MSG_NO_KEY);
-      return;
-    }
 
     const fileToSend = attachedFile;
     const durToSend = attachedDuration;
@@ -1111,13 +1162,13 @@ export default function App() {
           )}
         </header>
 
-        {/* Conversation Thread / Fixed Empty State */}
+        {/* Conversation Thread / Empty State */}
         <main
           ref={mainRef}
-          className={`flex-1 min-h-0 w-full max-w-[820px] mx-auto px-4 sm:px-6 flex flex-col ${
-            activeSession
-              ? "overflow-y-auto py-6 pb-6 gap-6"
-              : "overflow-hidden justify-center py-4 gap-4"
+          className={`flex-1 min-h-0 w-full max-w-[820px] mx-auto px-4 sm:px-6 flex flex-col overflow-y-auto overscroll-contain ${
+            activeSession || pendingTurn || localMessages.length > 0
+              ? "py-6 pb-8 gap-6"
+              : "justify-center py-4 gap-4"
           }`}
         >
           {errorBanner && (
@@ -1190,7 +1241,7 @@ export default function App() {
             </div>
           )}
 
-          {!activeSession && !pendingTurn ? (
+          {!activeSession && !pendingTurn && localMessages.length === 0 ? (
             <div className="flex flex-col justify-center gap-4">
               <div className="flex flex-col gap-1 max-w-xl">
                 <h2 className="font-title text-[20px] leading-[28px] font-semibold tracking-[-0.2px] text-light-on-surface">
@@ -1336,26 +1387,118 @@ export default function App() {
                 {/* Follow-up Q&A Thread */}
                 {activeSession.followUps.map((msg) =>
                   msg.sender === "user" ? (
-                    <div key={msg.id} className="flex justify-end">
-                      <div className="max-w-lg bg-primary-tint text-on-primary-tint rounded-[12px] px-4 py-3">
-                        <p className="text-[14px] leading-[22px] text-on-primary-tint text-pretty">
+                    <div key={msg.id} className="flex justify-end min-w-0">
+                      <div className="max-w-[85%] sm:max-w-lg min-w-0 bg-primary-tint text-on-primary-tint rounded-[12px] px-4 py-3 flex flex-col gap-2">
+                        {msg.attachmentName && (
+                          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-[10px] bg-light-surface border border-light-border text-light-on-surface max-w-full min-w-0">
+                            {msg.attachmentKind === "audio" ? (
+                              <AudioLines className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
+                            ) : (
+                              <Video className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
+                            )}
+                            <span className="text-[12px] leading-[16px] font-medium truncate min-w-0">
+                              {msg.attachmentName}
+                            </span>
+                            {msg.attachmentDuration && (
+                              <>
+                                <span className="text-light-on-surface-muted shrink-0" aria-hidden="true">
+                                  •
+                                </span>
+                                <span className="font-mono text-[12px] leading-[16px] font-medium tabular-nums text-light-on-surface-muted shrink-0">
+                                  {msg.attachmentDuration}
+                                </span>
+                              </>
+                            )}
+                          </div>
+                        )}
+                        <p className="text-[14px] leading-[22px] text-on-primary-tint text-pretty [overflow-wrap:anywhere]">
                           {msg.text}
                         </p>
                       </div>
                     </div>
                   ) : (
-                    <div key={msg.id} className="flex justify-start">
-                      <div className="max-w-prose">
+                    <div key={msg.id} className="flex justify-start min-w-0">
+                      <div
+                        className={
+                          msg.action === "open_api_settings"
+                            ? "max-w-[90%] sm:max-w-prose min-w-0 rounded-[12px] bg-light-surface border border-light-border px-4 py-3 flex flex-col items-start gap-3 shadow-sm"
+                            : "max-w-[90%] sm:max-w-prose min-w-0"
+                        }
+                      >
                         <RichTextWithTimestamps
                           text={msg.text}
-                          className="text-[14px] leading-[22px] text-light-on-surface text-pretty"
+                          className="text-[14px] leading-[22px] text-light-on-surface text-pretty [overflow-wrap:anywhere]"
                         />
+                        {msg.action === "open_api_settings" && (
+                          <button
+                            type="button"
+                            onClick={openApiSettings}
+                            className="inline-flex min-h-[40px] items-center justify-center rounded-full bg-primary px-4 py-2 text-[13px] leading-[18px] font-medium text-on-primary hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary whitespace-nowrap"
+                          >
+                            Buka Pengaturan
+                          </button>
+                        )}
                       </div>
                     </div>
                   )
                 )}
               </>
             )
+          )}
+
+          {!activeSession && localMessages.length > 0 && (
+            <>
+              {localMessages.map((msg) =>
+                msg.sender === "user" ? (
+                  <div key={msg.id} className="flex justify-end min-w-0">
+                    <div className="max-w-[85%] sm:max-w-lg min-w-0 bg-primary-tint text-on-primary-tint rounded-[12px] px-4 py-3 flex flex-col gap-2">
+                      {msg.attachmentName && (
+                        <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-[10px] bg-light-surface border border-light-border text-light-on-surface max-w-full min-w-0">
+                          {msg.attachmentKind === "audio" ? (
+                            <AudioLines className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
+                          ) : (
+                            <Video className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
+                          )}
+                          <span className="text-[12px] leading-[16px] font-medium truncate min-w-0">
+                            {msg.attachmentName}
+                          </span>
+                          {msg.attachmentDuration && (
+                            <>
+                              <span className="text-light-on-surface-muted shrink-0" aria-hidden="true">
+                                •
+                              </span>
+                              <span className="font-mono text-[12px] leading-[16px] font-medium tabular-nums text-light-on-surface-muted shrink-0">
+                                {msg.attachmentDuration}
+                              </span>
+                            </>
+                          )}
+                        </div>
+                      )}
+                      <p className="text-[14px] leading-[22px] text-on-primary-tint text-pretty [overflow-wrap:anywhere]">
+                        {msg.text}
+                      </p>
+                    </div>
+                  </div>
+                ) : (
+                  <div key={msg.id} className="flex justify-start min-w-0">
+                    <div className="max-w-[90%] sm:max-w-prose min-w-0 rounded-[12px] bg-light-surface border border-light-border px-4 py-3 flex flex-col items-start gap-3 shadow-sm">
+                      <p className="text-[14px] leading-[22px] text-light-on-surface text-pretty [overflow-wrap:anywhere]">
+                        {msg.text}
+                      </p>
+                      {msg.action === "open_api_settings" && (
+                        <button
+                          type="button"
+                          onClick={openApiSettings}
+                          className="inline-flex min-h-[40px] items-center justify-center rounded-full bg-primary px-4 py-2 text-[13px] leading-[18px] font-medium text-on-primary hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary whitespace-nowrap"
+                        >
+                          Buka Pengaturan
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )
+              )}
+            </>
           )}
 
           {pendingTurn && (
@@ -1445,15 +1588,8 @@ export default function App() {
               </div>
             )}
 
-            {/* Banner API tepat di atas composer (satu notifikasi dalam satu
-                waktu); banner "AI belum terhubung" tanpa kunci didahulukan
-                atas kegagalan API setelah semua alternatif habis. */}
-            {showApiKeyBanner ? (
-              <ApiKeyBanner
-                onConfigure={openApiSettings}
-                onDismiss={handleDismissApiKeyBanner}
-              />
-            ) : apiFailure ? (
+            {/* Banner kegagalan API (kuota habis / kunci tidak valid) */}
+            {apiFailure ? (
               <ApiFailureBanner
                 kind={apiFailure}
                 onConfigure={openApiSettings}

@@ -41,6 +41,10 @@ export interface FollowUpMessage {
   sender: "user" | "assistant";
   text: string;
   createdAt: number;
+  attachmentName?: string;
+  attachmentDuration?: string;
+  attachmentKind?: "video" | "audio" | "text";
+  action?: "open_api_settings";
 }
 
 export interface EvaluationSession {
