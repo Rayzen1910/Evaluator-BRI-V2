@@ -63,6 +63,10 @@ import {
 
 const MSG_NO_KEY =
   "Kunci Gemini belum diisi. Silakan isi dulu di Pengaturan, lalu coba lagi.";
+const MAX_EVAL_SCRIPTS = 10;
+const ALLOWED_MEDIA_EXTENSIONS = /\.(mp4|mov|webm|mkv|mp3|wav|m4a|ogg|aac)$/i;
+const MSG_UNSUPPORTED_MEDIA =
+  "Format file belum didukung. Pilih video atau audio (.mp4, .mov, .webm, .mkv, .mp3, .wav, .m4a, .ogg, .aac).";
 
 // Only small `settings` stays in localStorage; sessions/scripts live in IndexedDB.
 const STORAGE_KEYS = {
@@ -211,6 +215,8 @@ export default function App() {
   const mediaInputRef = useRef<HTMLInputElement | null>(null);
   const threadEndRef = useRef<HTMLDivElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const activeRunIdRef = useRef(0);
+  const attachTokenRef = useRef(0);
   const lastStatusChangeRef = useRef<number>(Date.now());
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
@@ -266,7 +272,12 @@ export default function App() {
   };
 
   const handleStop = () => {
+    activeRunIdRef.current += 1;
     abortRef.current?.abort();
+    abortRef.current = null;
+    setPendingTurn(null);
+    setSubmitting(false);
+    setNoticeBanner("Proses dihentikan.");
   };
   const roleDropdownRef = useRef<HTMLDivElement | null>(null);
 
@@ -469,6 +480,13 @@ export default function App() {
 
   const handleAttachFile = async (file: File) => {
     setErrorBanner(null);
+    const isSupportedType =
+      file.type.startsWith("video/") || file.type.startsWith("audio/");
+    const isSupportedExt = ALLOWED_MEDIA_EXTENSIONS.test(file.name);
+    if (!isSupportedType && !isSupportedExt) {
+      setErrorBanner(MSG_UNSUPPORTED_MEDIA);
+      return;
+    }
     // Batas 25 MB hanya untuk jalur server; kunci sendiri melewati batas itu.
     if (!hasDirectKey && file.size > 25 * 1024 * 1024) {
       setErrorBanner(
@@ -476,8 +494,11 @@ export default function App() {
       );
       return;
     }
+    const token = ++attachTokenRef.current;
     setAttachedFile(file);
+    setAttachedDuration(undefined);
     const dur = await detectMediaDuration(file);
+    if (attachTokenRef.current !== token) return;
     setAttachedDuration(dur);
   };
 
@@ -486,21 +507,31 @@ export default function App() {
     const text = formatWhatsAppSummary(activeSession, settings.includeTimestampsInWa);
     try {
       await navigator.clipboard.writeText(text);
+      if (source === "header") {
+        setHeaderWaCopied(true);
+        window.setTimeout(() => setHeaderWaCopied(false), 1500);
+      } else {
+        setCardWaCopied(true);
+        window.setTimeout(() => setCardWaCopied(false), 1500);
+      }
     } catch {
-      // Fallback ignored if clipboard denied
-    }
-    if (source === "header") {
-      setHeaderWaCopied(true);
-      window.setTimeout(() => setHeaderWaCopied(false), 1500);
-    } else {
-      setCardWaCopied(true);
-      window.setTimeout(() => setCardWaCopied(false), 1500);
+      setErrorBanner(
+        "Gagal menyalin ringkasan WhatsApp. Coba salin manual dari kartu hasil."
+      );
     }
   };
 
   const handleNewEvaluation = () => {
+    activeRunIdRef.current += 1;
+    abortRef.current?.abort();
+    abortRef.current = null;
+    attachTokenRef.current += 1;
+    setPendingTurn(null);
+    setSubmitting(false);
     setActiveSessionId(null);
     setErrorBanner(null);
+    setNoticeBanner(null);
+    setApiFailure(null);
     setComposerText("");
     setAttachedFile(null);
     setAttachedDuration(undefined);
@@ -560,6 +591,11 @@ export default function App() {
         threadEndRef.current?.scrollIntoView({ behavior: "smooth" });
       }, 50);
 
+      const runId = ++activeRunIdRef.current;
+      const isStale = () => runId !== activeRunIdRef.current;
+      const onRunStatus = (message: string) => {
+        if (!isStale()) updateStatus(message);
+      };
       const controller = new AbortController();
       abortRef.current = controller;
 
@@ -569,7 +605,7 @@ export default function App() {
           .map((s) => ({ name: s.name, content: s.content }));
         let answer: string;
         const answerWithGemini = async (): Promise<string> => {
-          if (controller.signal.aborted) {
+          if (controller.signal.aborted || isStale()) {
             throw new DOMException("Aborted", "AbortError");
           }
           if (!hasDirectKey) {
@@ -581,13 +617,13 @@ export default function App() {
             evaluation: activeSession.evaluation,
             question: userText,
             activeScripts: activeScriptList,
-            onStatus: updateStatus,
+            onStatus: onRunStatus,
             signal: controller.signal,
           });
         };
 
         const answerWithFreeAi = async (): Promise<string> => {
-          if (controller.signal.aborted) {
+          if (controller.signal.aborted || isStale()) {
             throw new DOMException("Aborted", "AbortError");
           }
           return followUpWithFreeAi({
@@ -596,7 +632,7 @@ export default function App() {
             session: activeSession,
             scripts: activeScriptList,
             question: userText,
-            onStatus: updateStatus,
+            onStatus: onRunStatus,
             signal: controller.signal,
           });
         };
@@ -609,20 +645,20 @@ export default function App() {
               session: activeSession,
               scripts: activeScriptList,
               question: userText,
-              onStatus: updateStatus,
+              onStatus: onRunStatus,
               signal: controller.signal,
             });
           } catch (err) {
-            if (controller.signal.aborted || isAbortError(err)) throw err;
+            if (controller.signal.aborted || isStale() || isAbortError(err)) throw err;
             if (freeAiApiKeys.length > 0) {
-              updateStatus("NVIDIA Nemotron 3.5 lagi sibuk, pindah ke FreeAI ya...");
+              onRunStatus("NVIDIA Nemotron 3.5 lagi sibuk, pindah ke FreeAI ya...");
               try {
                 answer = await answerWithFreeAi();
               } catch (freeAiErr) {
-                if (controller.signal.aborted || isAbortError(freeAiErr)) {
+                if (controller.signal.aborted || isStale() || isAbortError(freeAiErr)) {
                   throw freeAiErr;
                 }
-                updateStatus("FreeAI lagi sibuk, pindah ke Gemini 4 Hydrogen ya...");
+                onRunStatus("FreeAI lagi sibuk, pindah ke Gemini 4 Hydrogen ya...");
                 answer = await answerWithGemini();
               }
             } else {
@@ -633,16 +669,17 @@ export default function App() {
           try {
             answer = await answerWithFreeAi();
           } catch (freeAiErr) {
-            if (controller.signal.aborted || isAbortError(freeAiErr)) {
+            if (controller.signal.aborted || isStale() || isAbortError(freeAiErr)) {
               throw freeAiErr;
             }
-            updateStatus("FreeAI lagi sibuk, pindah ke Gemini 4 Hydrogen ya...");
+            onRunStatus("FreeAI lagi sibuk, pindah ke Gemini 4 Hydrogen ya...");
             answer = await answerWithGemini();
           }
         } else {
           answer = await answerWithGemini();
         }
 
+        if (isStale()) return;
         if (controller.signal.aborted) {
           setComposerText(userText);
           setNoticeBanner("Proses dihentikan.");
@@ -672,6 +709,7 @@ export default function App() {
           threadEndRef.current?.scrollIntoView({ behavior: "smooth" });
         }, 80);
       } catch (err) {
+        if (isStale()) return;
         setComposerText(userText);
         if (controller.signal.aborted || isAbortError(err)) {
           setNoticeBanner("Proses dihentikan.");
@@ -683,9 +721,11 @@ export default function App() {
           );
         }
       } finally {
-        if (abortRef.current === controller) abortRef.current = null;
-        setPendingTurn(null);
-        setSubmitting(false);
+        if (!isStale()) {
+          if (abortRef.current === controller) abortRef.current = null;
+          setPendingTurn(null);
+          setSubmitting(false);
+        }
       }
       return;
     }
@@ -712,9 +752,15 @@ export default function App() {
     const rawInputText = trimmed;
     const noteToSend = trimmed || "Tolong evaluasi roleplay ini sesuai skrip aktif BRI.";
     const roleToSend = selectedRole;
+    const runId = ++activeRunIdRef.current;
+    const isStale = () => runId !== activeRunIdRef.current;
+    const onRunStatus = (message: string) => {
+      if (!isStale()) updateStatus(message);
+    };
     const controller = new AbortController();
     abortRef.current = controller;
 
+    attachTokenRef.current += 1;
     setPendingTurn({
       type: "eval",
       text: noteToSend,
@@ -761,9 +807,10 @@ export default function App() {
         slaLimit: settings.slaLimit || "02:00",
         durationHint: durToSend,
         audioOnlyFastMode: settings.fastModeAudioOnly,
-        onStatus: updateStatus,
+        onStatus: onRunStatus,
         signal: controller.signal,
       });
+      if (isStale()) return;
       if (controller.signal.aborted) {
         setComposerText(rawInputText);
         setAttachedFile(fileToSend);
@@ -798,6 +845,7 @@ export default function App() {
         threadEndRef.current?.scrollIntoView({ behavior: "smooth" });
       }, 80);
     } catch (err) {
+      if (isStale()) return;
       setComposerText(rawInputText);
       setAttachedFile(fileToSend);
       setAttachedDuration(durToSend);
@@ -811,9 +859,11 @@ export default function App() {
         );
       }
     } finally {
-      if (abortRef.current === controller) abortRef.current = null;
-      setPendingTurn(null);
-      setSubmitting(false);
+      if (!isStale()) {
+        if (abortRef.current === controller) abortRef.current = null;
+        setPendingTurn(null);
+        setSubmitting(false);
+      }
     }
   };
 
@@ -1032,6 +1082,12 @@ export default function App() {
                         <span className="font-semibold text-light-on-surface tabular-nums">
                           {activeScriptsCount} file skrip aktif
                         </span>
+                        {activeScriptsCount > MAX_EVAL_SCRIPTS && (
+                          <span className="text-light-on-surface-muted">
+                            {" "}
+                            ({MAX_EVAL_SCRIPTS} skrip pertama yang dipakai saat evaluasi)
+                          </span>
+                        )}
                       </>
                     ) : (
                       "Belum ada skrip aktif — silakan unggah skrip panduan terlebih dahulu"
@@ -1202,6 +1258,7 @@ export default function App() {
                     type="button"
                     aria-label="Hapus lampiran"
                     onClick={() => {
+                      attachTokenRef.current += 1;
                       setAttachedFile(null);
                       setAttachedDuration(undefined);
                     }}

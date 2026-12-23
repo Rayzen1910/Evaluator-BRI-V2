@@ -524,6 +524,7 @@ async function callWithKeyAndModelFallback<T>(
         // berikutnya setelah model habis; di kunci terakhir hormati
         // Retry-After sekali bila singkat.
         if (kind === "RATE_LIMITED") {
+          if (options?.signal?.aborted) throw new Error(MSG_CANCELLED);
           if (!isLastModel) {
             options?.onStatus?.(
               `${currentModelName} lagi padat, pindah ke ${nextModelName} ya...`
@@ -546,6 +547,7 @@ async function callWithKeyAndModelFallback<T>(
           ) {
             rateLimitWaited.add(waitKey);
             if (waitMs > 0) await sleep(waitMs, options?.signal);
+            if (options?.signal?.aborted) throw new Error(MSG_CANCELLED);
             i--;
             continue;
           }
@@ -557,6 +559,7 @@ async function callWithKeyAndModelFallback<T>(
           kind === "NETWORK_ERROR" ||
           isTimeoutError(err)
         ) {
+          if (options?.signal?.aborted) throw new Error(MSG_CANCELLED);
           if (!isLastModel) {
             options?.onStatus?.(
               `${currentModelName} lagi padat, pindah ke ${nextModelName} ya...`
@@ -669,7 +672,11 @@ async function uploadMediaAndWaitReady(
     uploaded = await withTimeout(
       ai.files.upload({
         file: fileToUpload,
-        config: { mimeType, displayName: mediaName || undefined },
+        config: {
+          mimeType,
+          displayName: mediaName || undefined,
+          abortSignal: signal,
+        },
       }),
       FILE_UPLOAD_TIMEOUT_MS
     );
@@ -699,7 +706,10 @@ async function uploadMediaAndWaitReady(
 
     let current: typeof uploaded;
     try {
-      current = await withTimeout(ai.files.get({ name: fileName }), 30_000);
+      current = await withTimeout(
+        ai.files.get({ name: fileName, config: { abortSignal: signal } }),
+        30_000
+      );
     } catch (err) {
       if (signal?.aborted) throw new Error(MSG_CANCELLED);
       if (isAuthError(err) || errorStatus(err) === 400) throw toPlainError(err);
@@ -974,6 +984,9 @@ export async function evaluateRoleplayDirect(
   // Rekaman selalu diunggah lewat penyimpanan berkas bila tersedia (termasuk
   // video besar), bukan ditempel sebagai data langsung, supaya tidak kena
   // batas ukuran data tempel. Data langsung hanya untuk berkas lain yang kecil.
+  // Catatan: pada audioOnlyFastMode untuk file video, ekstraksi audio di sisi
+  // browser tidak dilakukan (butuh ffmpeg), jadi video tetap diunggah utuh dan
+  // prompt mengarahkan model menilai suara & skrip saja.
   const isVideoOrAudio =
     mimeType.startsWith("video/") || mimeType.startsWith("audio/");
   // Semua video/audio diunggah lewat penyimpanan berkas (bukan data tempel),
@@ -988,6 +1001,7 @@ export async function evaluateRoleplayDirect(
 
   for (let keyIndex = 0; keyIndex < apiKeys.length; keyIndex++) {
     if (deadKeyKinds.has(keyIndex)) continue;
+    if (params.signal?.aborted) throw new Error(MSG_CANCELLED);
     const key = apiKeys[keyIndex];
     const hasNextKey = keyIndex < apiKeys.length - 1;
     const ai = createClient(key);
@@ -1025,6 +1039,7 @@ export async function evaluateRoleplayDirect(
       );
 
       for (let i = 0; i < GEMINI_MODEL_CHAIN.length; i++) {
+        if (params.signal?.aborted) throw new Error(MSG_CANCELLED);
         const model = GEMINI_MODEL_CHAIN[i];
         const isLastModel = i === GEMINI_MODEL_CHAIN.length - 1;
         const currentModelName = friendlyModelName(model);
@@ -1035,20 +1050,24 @@ export async function evaluateRoleplayDirect(
           const result = await withTimeout(
             (async () => {
               if (params.signal?.aborted) throw new Error(MSG_CANCELLED);
-              const interaction = await ai.interactions.create({
-                model,
-                system_instruction: STATIC_EVALUATION_RULES,
-                input: keyInputContent,
-                store: false,
-                generation_config: {
-                  max_output_tokens: 16384,
+              const interaction = await ai.interactions.create(
+                {
+                  model,
+                  system_instruction: STATIC_EVALUATION_RULES,
+                  input: keyInputContent,
+                  store: false,
+                  generation_config: {
+                    max_output_tokens: 16384,
+                  },
+                  response_format: {
+                    type: "text",
+                    mime_type: "application/json",
+                    schema: EVALUATION_SCHEMA,
+                  },
                 },
-                response_format: {
-                  type: "text",
-                  mime_type: "application/json",
-                  schema: EVALUATION_SCHEMA,
-                },
-              });
+                { signal: params.signal }
+              );
+              if (params.signal?.aborted) throw new Error(MSG_CANCELLED);
               const rawText = interaction.output_text?.trim();
               if (!rawText) throw new RetryableError(MSG_EMPTY_RESULT);
               try {
@@ -1257,12 +1276,15 @@ export async function followUpDirect(
     async (key, model) => {
       if (params.signal?.aborted) throw new Error(MSG_CANCELLED);
       const ai = createClient(key);
-      const interaction = await ai.interactions.create({
-        model,
-        system_instruction: STATIC_FOLLOW_UP_RULES,
-        input: dynamicPrompt,
-        store: false,
-      });
+      const interaction = await ai.interactions.create(
+        {
+          model,
+          system_instruction: STATIC_FOLLOW_UP_RULES,
+          input: dynamicPrompt,
+          store: false,
+        },
+        { signal: params.signal }
+      );
       if (params.signal?.aborted) throw new Error(MSG_CANCELLED);
       const answer = interaction.output_text?.trim();
       if (!answer) throw new RetryableError(MSG_EMPTY_RESULT);
@@ -1344,6 +1366,7 @@ export async function followUpWithOpenRouter(
   });
 
   for (let keyIndex = 0; keyIndex < apiKeys.length; keyIndex++) {
+    if (params.signal?.aborted) throw new Error(MSG_CANCELLED);
     const apiKey = apiKeys[keyIndex];
     const hasNextKey = keyIndex < apiKeys.length - 1;
     const orName = friendlyModelName(OPENROUTER_NEMOTRON_MODEL);
@@ -1531,6 +1554,7 @@ export async function followUpWithFreeAi(
   });
 
   for (let keyIndex = 0; keyIndex < apiKeys.length; keyIndex++) {
+    if (params.signal?.aborted) throw new Error(MSG_CANCELLED);
     const apiKey = apiKeys[keyIndex];
     const hasNextKey = keyIndex < apiKeys.length - 1;
     const freeAiName = friendlyModelName(FREEAI_MODEL);
