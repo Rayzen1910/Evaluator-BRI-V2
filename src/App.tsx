@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import evaluatorBriLogo from "./assets/evaluator-bri-logo.png";
 import {
   ArrowUp,
   AudioLines,
@@ -1225,6 +1226,19 @@ export default function App() {
               className="lg:hidden inline-flex items-center justify-center w-9 h-9 rounded-[10px] text-light-on-surface hover:bg-light-surface border border-light-border shrink-0"
             >
               <Menu className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={handleNewEvaluation}
+              aria-label="Kembali ke tampilan chat awal"
+              title="Evaluasi Baru"
+              className="inline-flex items-center justify-center rounded-[8px] shrink-0 transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            >
+              <img
+                src={evaluatorBriLogo}
+                alt="Evaluator Roleplay BRI"
+                className="w-8 h-8 object-contain"
+              />
             </button>
             <h1 className="font-title text-[16px] leading-[24px] font-semibold tracking-[-0.15px] text-light-on-surface truncate">
               {activeSession ? activeSession.headerTitle : "Evaluasi Baru"}
