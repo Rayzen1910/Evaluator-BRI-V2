@@ -11,7 +11,6 @@ import {
   X,
 } from "lucide-react";
 import { EvaluationSession, HealthStatus } from "../types";
-import evaluatorBriLogo from "../assets/evaluator-bri-logo.png";
 
 interface SidebarProps {
   sessions: EvaluationSession[];
@@ -292,17 +291,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {/* Top App Identity */}
       <div className="px-4 pt-4 pb-3 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
-          <img
-            src={evaluatorBriLogo}
-            alt="Evaluator Roleplay BRI"
-            className="w-8 h-8 object-contain shrink-0"
-          />
           <div className="flex items-center gap-1.5 min-w-0">
             <span className="font-title text-[15px] leading-[22px] font-semibold tracking-[-0.1px] text-light-on-surface truncate">
               Evaluator Roleplay
             </span>
             <span className="px-1.5 py-0.5 rounded-[6px] bg-light-surface-subtle border border-light-border text-[11px] leading-[14px] font-semibold text-light-on-surface-muted shrink-0">
-              v3
+              V2
             </span>
           </div>
         </div>
@@ -426,16 +420,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
     <aside className="relative w-full h-full flex flex-col bg-[var(--bg-sidebar)] text-[var(--text-primary)]">
       {/* Top header row */}
       <div className="px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-2 flex items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-2 min-w-0">
-          <img
-            src={evaluatorBriLogo}
-            alt="Evaluator Roleplay BRI"
-            className="w-7 h-7 object-contain shrink-0"
-          />
-          <span className="font-title text-[16px] leading-[22px] font-semibold tracking-[-0.1px] truncate">
-            Evaluator Roleplay
-          </span>
-        </div>
+        <span className="font-title text-[16px] leading-[22px] font-semibold tracking-[-0.1px] truncate">
+          Evaluator Roleplay
+        </span>
         <button
           type="button"
           onClick={onCloseMobile}
