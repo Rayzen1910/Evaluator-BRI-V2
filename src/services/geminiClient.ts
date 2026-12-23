@@ -7,10 +7,10 @@ import type {
 
 /** Urutan model yang dicoba bergantian saat layanan sedang sibuk. */
 export const GEMINI_MODEL_CHAIN = [
-  "gemini-3.6-flash",
-  "gemini-3.8-flash",
   "gemini-4-hydrogen",
   "gemini-helium",
+  "gemini-3.8-flash",
+  "gemini-3.6-flash",
 ] as const;
 
 export interface CallWithModelFallbackOptions {
@@ -538,19 +538,27 @@ export interface EvaluateRoleplayDirectParams {
 }
 
 const STATIC_EVALUATION_RULES = `Anda adalah penilai roleplay layanan BRI yang objektif, teliti, dan konstruktif.
-Tugas Anda menilai sesi roleplay layanan perbankan BRI (Teller, Customer Service/CS, Mantri, atau Satpam) berdasarkan panduan skrip aktif yang diberikan pada bagian setelah aturan ini.
+Tugas Anda menilai sesi roleplay layanan perbankan BRI (Teller, Customer Service/CS, Mantri, Satpam, atau UB) berdasarkan rekaman aktual dan panduan skrip aktif yang diberikan pada bagian setelah aturan ini.
+
+ATURAN TRANSKRIP WAJIB (PRIORITAS UTAMA):
+- Transkripsikan seluruh percakapan audio secara **verbatim, giliran demi giliran**, menangkap SEMUA pembicara yang terdengar (mis. \`Teller\`/\`CS\`/\`Satpam\`/\`UB\`, \`Nasabah\`, dan \`SOL\`).
+- JANGAN PERNAH meringkas, memadatkan, atau memotong percakapan menjadi hanya 6-10 baris sorotan. Roleplay berdurasi 3-4 menit umumnya memiliki 25-60+ baris transkrip.
+- JANGAN PERNAH menyalin, mengarang, atau melengkapi kalimat dari skrip/panduan yang diunggah. Skrip aktif HANYA digunakan untuk menilai checklist SETELAH Anda selesai mentranskripsikan apa yang benar-benar diucapkan di rekaman.
+- Gunakan timestamp \`[MM:SS]\` nyata yang sesuai dengan detik dimulainya setiap giliran bicara di audio. Jangan melompati jeda dialog yang terdengar.
+- Jika ada kata yang benar-benar tertutup suara bising atau tidak jelas, tulis \`[tidak terdengar jelas]\` alih-alih menebak dari skrip.
+- Nilai ketepatan salam, penyebutan nama nasabah/staf, dan nominal transaksi secara eksplisit berdasarkan **transkrip aktual yang benar-benar terucap**, bukan berdasarkan isi skrip.
 
 Aturan penilaian:
 1. Gunakan Bahasa Indonesia yang profesional, lugas, dan mudah dipahami staf unit kerja.
 2. Selalu rujuk waktu kejadian yang akurat dengan format [MM:SS] bila menilai rekaman atau bila transkrip mencantumkan waktu.
-3. Bandingkan setiap tahapan dengan skrip aktif dan batas waktu layanan yang diberikan.
+3. Bandingkan setiap tahapan dari transkrip aktual dengan skrip aktif dan batas waktu layanan yang diberikan.
 4. Tetapkan status keseluruhan:
    - "Sesuai Standar": minimal 85% poin penilaian terpenuhi dan batas waktu utama aman.
    - "Perlu Perbaikan": 60%-84% poin penilaian terpenuhi, atau ada batas waktu terlampaui / salam penting terlewat.
    - "Kurang Standar": kurang dari 60% poin penilaian terpenuhi, atau ada pelanggaran standar utama.
 5. Bila mode hanya suara dipilih atau input hanya berupa teks, jelaskan pada catatan gambar & gerak bahwa penilaian tersebut dilewati sesuai mode yang dipilih.
 6. Angka poin penilaian pada ringkasan angka harus cocok persis dengan jumlah terpenuhi/total dari daftar penilaian.
-7. Jangan mengarang kejadian yang tidak terlihat/terdengar. Bila tidak terdengar, nyatakan tidak terdengar.`;
+7. Jangan mengarang kejadian yang tidak terlihat/terdengar. Bila tidak terdengar, nyatakan tidak terdengar atau tulis \`[tidak terdengar jelas]\`.`;
 
 const EVALUATION_SCHEMA = {
   type: "object",
@@ -579,7 +587,7 @@ const EVALUATION_SCHEMA = {
     },
     transcript: {
       type: "array",
-      description: "Transkrip penting dengan waktu [MM:SS].",
+      description: "Transkrip lengkap verbatim giliran demi giliran untuk semua pembicara (Teller/CS/Satpam/UB, Nasabah, SOL) dengan timestamp [MM:SS] nyata. Jangan diringkas dan jangan disalin dari skrip.",
       items: {
         type: "object",
         properties: {
@@ -803,6 +811,9 @@ export async function evaluateRoleplayDirect(
                 system_instruction: STATIC_EVALUATION_RULES,
                 input: keyInputContent,
                 store: false,
+                generation_config: {
+                  max_output_tokens: 16384,
+                },
                 response_format: {
                   type: "text",
                   mime_type: "application/json",
