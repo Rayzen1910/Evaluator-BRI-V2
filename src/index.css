@@ -1,35 +1,86 @@
 @import "tailwindcss";
 
+:root {
+  --bg-app: #EEF0F3;
+  --bg-sidebar: #E8EBEF;
+  --bg-surface: #F7F8FA;
+  --bg-surface-muted: #E4E8ED;
+  --border-subtle: #D5DCE4;
+  --text-primary: #1E293B;
+  --text-secondary: #475569;
+  --brand-primary: #0B5CA8;
+}
+
+[data-theme="dark"] {
+  --bg-app: #14171D;
+  --bg-sidebar: #181C23;
+  --bg-surface: #1E232B;
+  --bg-surface-muted: #252B35;
+  --border-subtle: #2F3744;
+  --text-primary: #E5E9F0;
+  --text-secondary: #9AA3B2;
+  --brand-primary: #4D9BF5;
+
+  --color-primary: #4D9BF5;
+  --color-on-primary: #0F172A;
+  --color-primary-tint: rgba(77, 155, 245, 0.16);
+  --color-on-primary-tint: #BFDBFE;
+
+  --color-whatsapp: #22C55E;
+  --color-whatsapp-tint: rgba(34, 197, 94, 0.16);
+  --color-on-whatsapp-tint: #BBF7D0;
+
+  --color-warning: #F59E0B;
+  --color-warning-tint: rgba(245, 158, 11, 0.16);
+  --color-on-warning-tint: #FDE68A;
+
+  --color-danger: #EF4444;
+  --color-danger-tint: rgba(239, 68, 68, 0.18);
+  --color-on-danger-tint: #FECACA;
+
+  --color-light-background: var(--bg-app);
+  --color-light-on-background: var(--text-primary);
+  --color-light-surface: var(--bg-surface);
+  --color-light-on-surface: var(--text-primary);
+  --color-light-surface-subtle: var(--bg-surface-muted);
+  --color-light-on-surface-subtle: var(--text-secondary);
+  --color-light-on-surface-muted: var(--text-secondary);
+  --color-light-border: var(--border-subtle);
+  --color-light-border-strong: #3E4859;
+
+  color-scheme: dark;
+}
+
 @theme {
-  --color-primary: #00529C;
+  --color-primary: #0B5CA8;
   --color-on-primary: #FFFFFF;
-  --color-primary-tint: #EBF3FA;
-  --color-on-primary-tint: #003B73;
+  --color-primary-tint: #DCEAF7;
+  --color-on-primary-tint: #09457E;
 
   --color-whatsapp: #15803D;
   --color-on-whatsapp: #FFFFFF;
-  --color-whatsapp-tint: #ECFDF5;
+  --color-whatsapp-tint: #E2F5EC;
   --color-on-whatsapp-tint: #14532D;
 
   --color-warning: #B45309;
   --color-on-warning: #FFFFFF;
-  --color-warning-tint: #FFFBEB;
+  --color-warning-tint: #FBF1DF;
   --color-on-warning-tint: #92400E;
 
   --color-danger: #B91C1C;
   --color-on-danger: #FFFFFF;
-  --color-danger-tint: #FEF2F2;
+  --color-danger-tint: #FBEAEA;
   --color-on-danger-tint: #991B1B;
 
-  --color-light-background: #F6F8FB;
-  --color-light-on-background: #0F172A;
-  --color-light-surface: #FFFFFF;
-  --color-light-on-surface: #0F172A;
-  --color-light-surface-subtle: #F8FAFC;
+  --color-light-background: #EEF0F3;
+  --color-light-on-background: #1E293B;
+  --color-light-surface: #F7F8FA;
+  --color-light-on-surface: #1E293B;
+  --color-light-surface-subtle: #E4E8ED;
   --color-light-on-surface-subtle: #475569;
   --color-light-on-surface-muted: #475569;
-  --color-light-border: #E2E8F0;
-  --color-light-border-strong: #CBD5E1;
+  --color-light-border: #D5DCE4;
+  --color-light-border-strong: #C3CCD7;
 
   --font-title: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
   --font-body: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
@@ -78,9 +129,10 @@
 @layer base {
   html,
   body {
-    background-color: var(--color-light-background);
-    color: var(--color-light-on-background);
+    background-color: var(--bg-app);
+    color: var(--text-primary);
     font-family: var(--font-body);
+    transition: background-color 180ms ease, color 180ms ease;
   }
 
   button:not(:disabled),
@@ -91,4 +143,32 @@
   summary::-webkit-details-marker {
     display: none;
   }
+}
+
+/* Keep hardcoded light utility classes legible in dark mode */
+[data-theme="dark"] .bg-white {
+  background-color: var(--bg-surface);
+}
+
+[data-theme="dark"] .bg-slate-50 {
+  background-color: var(--bg-surface-muted);
+}
+
+[data-theme="dark"] .hover\:bg-slate-50:hover {
+  background-color: var(--bg-surface-muted);
+}
+
+[data-theme="dark"] .border-slate-200 {
+  border-color: var(--border-subtle);
+}
+
+[data-theme="dark"] .text-slate-700,
+[data-theme="dark"] .text-slate-800,
+[data-theme="dark"] .text-slate-900 {
+  color: var(--text-primary);
+}
+
+[data-theme="dark"] .text-slate-500,
+[data-theme="dark"] .text-slate-600 {
+  color: var(--text-secondary);
 }

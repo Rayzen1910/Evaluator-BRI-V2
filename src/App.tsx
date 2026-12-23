@@ -227,6 +227,10 @@ export default function App() {
     }
   }, [settings]);
 
+  useEffect(() => {
+    document.documentElement.dataset.theme = settings.theme ?? "light";
+  }, [settings.theme]);
+
   // Fetch server health status
   const checkHealth = async () => {
     setCheckingHealth(true);
@@ -715,7 +719,7 @@ export default function App() {
     <div
       className={`${
         activeSession ? "min-h-screen" : "h-screen overflow-hidden"
-      } flex bg-light-background text-light-on-background`}
+      } flex bg-[var(--bg-app)] text-[var(--text-primary)] transition-colors duration-200`}
     >
       {/* Left Sidebar */}
       <Sidebar
@@ -746,7 +750,7 @@ export default function App() {
         }`}
       >
         {/* Slim Sticky Top Header (56px) */}
-        <header className="sticky top-0 z-20 h-14 shrink-0 bg-light-background/95 backdrop-blur-sm border-b border-light-border px-4 sm:px-6 flex items-center justify-between gap-4">
+        <header className="sticky top-0 z-20 h-14 shrink-0 bg-[var(--bg-app)]/95 backdrop-blur-sm border-b border-[var(--border-subtle)] px-4 sm:px-6 flex items-center justify-between gap-4 transition-colors duration-200">
           <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
@@ -1026,11 +1030,11 @@ export default function App() {
         </main>
 
         {/* Sticky Bottom Composer */}
-        <footer className="sticky bottom-0 z-20 shrink-0 bg-light-background/95 backdrop-blur-sm pt-2 pb-3 px-4 sm:px-6">
+        <footer className="sticky bottom-0 z-20 shrink-0 bg-[var(--bg-app)]/95 backdrop-blur-sm pt-2 pb-3 px-4 sm:px-6 transition-colors duration-200">
           <div className="w-full max-w-[820px] mx-auto flex flex-col gap-1.5">
             {attachedFile && (
               <div className="flex items-center gap-2 pl-2">
-                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-light-surface border border-light-border text-[12px] text-light-on-surface shadow-sm">
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[12px] text-[var(--text-primary)] shadow-sm">
                   {attachedFile.type.startsWith("audio/") ? (
                     <AudioLines className="w-3.5 h-3.5 text-primary shrink-0" />
                   ) : (
@@ -1039,7 +1043,7 @@ export default function App() {
                   <span className="font-medium truncate max-w-[220px]">
                     {attachedFile.name}
                   </span>
-                  <span className="text-light-on-surface-muted tabular-nums">
+                  <span className="text-[var(--text-secondary)] tabular-nums">
                     {attachedDuration || formatBytes(attachedFile.size)}
                   </span>
                   <button
@@ -1049,7 +1053,7 @@ export default function App() {
                       setAttachedFile(null);
                       setAttachedDuration(undefined);
                     }}
-                    className="text-light-on-surface-muted hover:text-danger"
+                    className="text-[var(--text-secondary)] hover:text-danger"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -1059,7 +1063,7 @@ export default function App() {
 
             <form
               onSubmit={(e) => void handleSubmit(e)}
-              className="bg-light-surface border border-light-border-strong rounded-full px-2.5 sm:px-3 py-2 shadow-[0_4px_16px_rgba(15,23,42,0.06)] flex items-center gap-1.5 sm:gap-2"
+              className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-[24px] px-2.5 sm:px-3 py-2 shadow-[0_4px_16px_rgba(15,23,42,0.06)] flex items-center gap-1.5 sm:gap-2 transition-colors duration-200"
             >
               {/* Hidden Media Input */}
               <input
@@ -1082,7 +1086,7 @@ export default function App() {
                 aria-label="Lampirkan Video atau Audio"
                 title="Lampirkan Video atau Audio"
                 onClick={() => mediaInputRef.current?.click()}
-                className="inline-flex items-center justify-center w-9 h-9 rounded-full text-light-on-surface-muted hover:bg-light-surface-subtle hover:text-light-on-surface transition-colors duration-150 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                className="inline-flex items-center justify-center w-9 h-9 rounded-full text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)] hover:text-[var(--text-primary)] transition-colors duration-150 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
               >
                 <Plus className="w-5 h-5" aria-hidden="true" />
               </button>
@@ -1091,17 +1095,29 @@ export default function App() {
               <label htmlFor="composer-input" className="sr-only">
                 Tulis catatan atau tanya tentang hasil evaluasi
               </label>
-              <input
+              <textarea
                 id="composer-input"
-                type="text"
+                rows={1}
                 value={composerText}
                 onChange={(e) => setComposerText(e.target.value)}
+                onKeyDown={(e) => {
+                  const shortcut = settings.sendShortcut ?? "enter";
+                  if (shortcut === "ctrl_enter") {
+                    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+                      e.preventDefault();
+                      void handleSubmit();
+                    }
+                  } else if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    void handleSubmit();
+                  }
+                }}
                 placeholder={
                   activeSession && !attachedFile
                     ? "Tulis catatan atau tanya tentang hasil evaluasi..."
                     : "Tulis catatan evaluasi atau tempel transkrip roleplay..."
                 }
-                className="flex-1 min-w-0 bg-transparent border-0 focus:outline-none focus:ring-0 px-1 py-1 text-[14px] leading-[22px] text-light-on-surface placeholder:text-light-on-surface-muted"
+                className="flex-1 min-w-0 bg-transparent border-0 focus:outline-none focus:ring-0 px-1 py-1 text-[14px] leading-[22px] text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] resize-none max-h-32 overflow-y-auto"
               />
 
               {/* Right Inline Controls */}
