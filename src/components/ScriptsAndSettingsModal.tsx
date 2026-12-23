@@ -1545,8 +1545,39 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                     </p>
                   )}
 
+                  <div className="pt-3 border-t border-[var(--border-subtle,theme(colors.light-border))] flex items-center justify-between gap-4">
+                    <div className="flex flex-col gap-0.5">
+                      <span className="text-[14px] leading-[20px] font-medium text-[var(--text-primary,theme(colors.light-on-surface))]">
+                        Izinkan Cadangan FreeAI
+                      </span>
+                      <span className="text-[12px] leading-[16px] text-[var(--text-secondary,theme(colors.light-on-surface-muted))]">
+                        Mati secara bawaan. Jika diaktifkan, teks pertanyaan lanjutan dapat dikirim ke layanan gratis FreeAI yang mungkin menyimpan atau memakai ulang data.
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={Boolean(settings.enableFreeAiFollowUp)}
+                      aria-label="Izinkan Cadangan FreeAI"
+                      onClick={() =>
+                        onUpdateSettings({
+                          enableFreeAiFollowUp: !settings.enableFreeAiFollowUp,
+                        })
+                      }
+                      className={`relative inline-flex h-6 w-11 shrink-0 rounded-full p-0.5 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                        settings.enableFreeAiFollowUp ? "bg-primary" : "bg-slate-300"
+                      }`}
+                    >
+                      <span
+                        className={`pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow-sm transition-transform duration-150 ${
+                          settings.enableFreeAiFollowUp ? "translate-x-5" : "translate-x-0"
+                        }`}
+                      />
+                    </button>
+                  </div>
+
                   <p className="text-[12px] leading-[16px] text-[var(--text-secondary,theme(colors.light-on-surface-muted))]">
-                    Dipakai otomatis jika OpenRouter penuh atau kosong. Hindari mengirim data rahasia.
+                    Hanya dipakai saat sakelar di atas aktif dan OpenRouter penuh atau kosong. Jangan aktifkan untuk percakapan berisi data rahasia nasabah.
                   </p>
                   <p className="text-[12px] leading-[16px]">
                     <a
@@ -1574,12 +1605,49 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                       {historyCount} riwayat evaluasi &bull; {scripts.length} file skrip tersimpan di browser ini
                     </span>
                     <span className="text-[12px] leading-[16px] text-[var(--text-secondary,theme(colors.light-on-surface-muted))]">
-                      Riwayat &amp; skrip disimpan lokal di browser perangkat ini. Video/audio yang dinilai dikirim ke Gemini, dan pertanyaan lanjutan dapat dikirim ke OpenRouter, FreeAI, atau Gemini. Sebagian layanan gratis seperti FreeAI dapat memakai teks pertanyaan untuk peningkatan model, jadi hindari mengirim data rahasia.
+                      Riwayat &amp; skrip disimpan lokal di browser perangkat ini. Video/audio yang dinilai dikirim ke Gemini. Pertanyaan lanjutan hanya dikirim ke FreeAI bila kamu mengaktifkannya sendiri di Kunci &amp; Koneksi.
                     </span>
                   </div>
                 </div>
 
                 <div className="bg-[var(--bg-surface,theme(colors.light-surface))] border border-[var(--border-subtle,theme(colors.light-border))] rounded-[12px] divide-y divide-[var(--border-subtle,theme(colors.light-border))] overflow-hidden">
+                  {/* Samarkan Angka Penting */}
+                  <div className="p-4 flex items-center justify-between gap-4">
+                    <div className="flex flex-col gap-0.5">
+                      <span className="text-[14px] leading-[20px] font-medium text-[var(--text-primary,theme(colors.light-on-surface))]">
+                        Samarkan Angka Penting
+                      </span>
+                      <span className="text-[12px] leading-[16px] text-[var(--text-secondary,theme(colors.light-on-surface-muted))]">
+                        Otomatis menyamarkan nomor panjang (8 digit ke atas seperti nomor rekening, NIK, atau nomor HP) menjadi [DISAMARKAN] sebelum pertanyaan lanjutan dikirim ke OpenRouter atau FreeAI.
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={settings.redactSensitiveNumbers !== false}
+                      aria-label="Samarkan Angka Penting"
+                      onClick={() =>
+                        onUpdateSettings({
+                          redactSensitiveNumbers:
+                            settings.redactSensitiveNumbers === false ? true : false,
+                        })
+                      }
+                      className={`relative inline-flex h-6 w-11 shrink-0 rounded-full p-0.5 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                        settings.redactSensitiveNumbers !== false
+                          ? "bg-primary"
+                          : "bg-slate-300"
+                      }`}
+                    >
+                      <span
+                        className={`pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow-sm transition-transform duration-150 ${
+                          settings.redactSensitiveNumbers !== false
+                            ? "translate-x-5"
+                            : "translate-x-0"
+                        }`}
+                      />
+                    </button>
+                  </div>
+
                   {/* Hapus Riwayat Chat */}
                   <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="flex flex-col gap-0.5">

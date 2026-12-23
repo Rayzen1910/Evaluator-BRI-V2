@@ -1304,11 +1304,63 @@ export async function followUpDirect(
 // Pertanyaan lanjutan lewat OpenRouter (Nemotron 3.5 Lightning)
 // ---------------------------------------------------------------------------
 
+const PRIVACY_SETTINGS_STORAGE_KEYS = [
+  "bri_roleplay_settings_v4",
+  "bri_roleplay_settings_v3",
+] as const;
+
+const MSG_FREEAI_DISABLED =
+  "FreeAI dimatikan demi keamanan data. Aktifkan di Pengaturan jika memang perlu.";
+
+/**
+ * Menyamarkan deretan angka panjang (8 digit ke atas: nomor rekening, NIK,
+ * nomor HP) menjadi [DISAMARKAN] sebelum teks dikirim ke penyedia luar.
+ * Tanggal ISO (YYYY-MM-DD) dan waktu pendek (MM:SS) tetap dibiarkan terbaca.
+ */
+export function redactSensitiveText(text: string): string {
+  if (!text) return text;
+  return text.replace(/(?<!\d)\+?(?:\d[ -]?){7,}\d(?!\d)/g, (match) => {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(match)) return match;
+    const digitCount = match.replace(/\D/g, "").length;
+    return digitCount >= 8 ? "[DISAMARKAN]" : match;
+  });
+}
+
+function readPrivacyFlags(
+  settings?: Pick<AppSettings, "enableFreeAiFollowUp" | "redactSensitiveNumbers">
+): { enableFreeAiFollowUp: boolean; redactSensitiveNumbers: boolean } {
+  let stored: Partial<AppSettings> = {};
+  if (typeof window !== "undefined" && window.localStorage) {
+    for (const key of PRIVACY_SETTINGS_STORAGE_KEYS) {
+      try {
+        const raw = window.localStorage.getItem(key);
+        if (raw) {
+          stored = JSON.parse(raw) as Partial<AppSettings>;
+          break;
+        }
+      } catch {
+        // Abaikan jika penyimpanan browser tidak terbaca.
+      }
+    }
+  }
+  const enableFreeAi =
+    settings?.enableFreeAiFollowUp ?? stored.enableFreeAiFollowUp ?? false;
+  const redactNumbers =
+    settings?.redactSensitiveNumbers ?? stored.redactSensitiveNumbers ?? true;
+  return {
+    enableFreeAiFollowUp: enableFreeAi === true,
+    redactSensitiveNumbers: redactNumbers !== false,
+  };
+}
+
 export interface FollowUpWithOpenRouterParams {
   apiKey?: string;
   /** Beberapa kunci: otomatis berganti saat satu kunci bermasalah/habis. */
   apiKeys?: string[];
-  settings?: Pick<AppSettings, "openRouterApiKey" | "openRouterApiKeys">;
+  settings?: Pick<
+    AppSettings,
+    "openRouterApiKey" | "openRouterApiKeys" | "redactSensitiveNumbers"
+  >;
   session: Pick<EvaluationSession, "evaluation"> | { evaluation: EvaluationResult };
   scripts: ScriptLike[];
   question: string;
@@ -1342,6 +1394,7 @@ export async function followUpWithOpenRouter(
 
   if (params.signal?.aborted) throw new Error(MSG_CANCELLED);
 
+  const { redactSensitiveNumbers } = readPrivacyFlags(params.settings);
   const scripts = (params.scripts ?? params.activeScripts ?? []).slice(0, 5);
   const scriptsContext =
     scripts.length > 0
@@ -1350,7 +1403,7 @@ export async function followUpWithOpenRouter(
           .join("\n")
       : "Tidak ada skrip tambahan.";
 
-  const contextPrompt = [
+  const rawContextPrompt = [
     `=== DATA HASIL PENILAIAN ===`,
     JSON.stringify(evaluation, null, 2),
     ``,
@@ -1360,6 +1413,9 @@ export async function followUpWithOpenRouter(
     `=== PERTANYAAN PENILAI ===`,
     question,
   ].join("\n");
+  const contextPrompt = redactSensitiveNumbers
+    ? redactSensitiveText(rawContextPrompt)
+    : rawContextPrompt;
 
   let lastError: ApiServiceError = new ApiServiceError(MSG_OPENROUTER_NETWORK, {
     kind: "NETWORK_ERROR",
@@ -1496,7 +1552,13 @@ export interface FollowUpWithFreeAiParams {
   apiKey?: string;
   /** Beberapa kunci: otomatis berganti saat satu kunci bermasalah/habis. */
   apiKeys?: string[];
-  settings?: Pick<AppSettings, "freeAiApiKey" | "freeAiApiKeys">;
+  settings?: Pick<
+    AppSettings,
+    | "freeAiApiKey"
+    | "freeAiApiKeys"
+    | "enableFreeAiFollowUp"
+    | "redactSensitiveNumbers"
+  >;
   session: Pick<EvaluationSession, "evaluation"> | { evaluation: EvaluationResult };
   scripts: ScriptLike[];
   question: string;
@@ -1517,6 +1579,15 @@ export interface FollowUpWithFreeAiParams {
 export async function followUpWithFreeAi(
   params: FollowUpWithFreeAiParams
 ): Promise<string> {
+  const { enableFreeAiFollowUp, redactSensitiveNumbers } = readPrivacyFlags(
+    params.settings
+  );
+  if (!enableFreeAiFollowUp) {
+    throw new ApiServiceError(MSG_FREEAI_DISABLED, {
+      kind: "SERVICE_UNAVAILABLE",
+    });
+  }
+
   const apiKeys = resolveFreeAiApiKeys({
     apiKey: params.apiKey,
     apiKeys: params.apiKeys,
@@ -1538,7 +1609,7 @@ export async function followUpWithFreeAi(
           .join("\n")
       : "Tidak ada skrip tambahan.";
 
-  const contextPrompt = [
+  const rawContextPrompt = [
     `=== DATA HASIL PENILAIAN ===`,
     JSON.stringify(evaluation, null, 2),
     ``,
@@ -1548,6 +1619,9 @@ export async function followUpWithFreeAi(
     `=== PERTANYAAN PENILAI ===`,
     question,
   ].join("\n");
+  const contextPrompt = redactSensitiveNumbers
+    ? redactSensitiveText(rawContextPrompt)
+    : rawContextPrompt;
 
   let lastError: ApiServiceError = new ApiServiceError(MSG_FREEAI_NETWORK, {
     kind: "NETWORK_ERROR",

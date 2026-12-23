@@ -86,6 +86,8 @@ export interface AppSettings {
   includeTimestampsInWa: boolean;
   sendShortcut?: "enter" | "ctrl_enter";
   theme?: "light" | "dark";
+  enableFreeAiFollowUp?: boolean;
+  redactSensitiveNumbers?: boolean;
 }
 
 export interface HealthStatus {
