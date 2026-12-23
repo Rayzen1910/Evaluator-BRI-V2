@@ -261,6 +261,105 @@ export default function App() {
   const lastStatusChangeRef = useRef<number>(Date.now());
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
+  const PULL_REFRESH_THRESHOLD = 64;
+  const [pullDistance, setPullDistance] = useState(0);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const pullActiveRef = useRef(false);
+  const pullStartYRef = useRef(0);
+  const pullStartXRef = useRef(0);
+  const pullDistanceRef = useRef(0);
+
+  const isMobileKeyboardOpen = (): boolean => {
+    const active = document.activeElement as HTMLElement | null;
+    if (
+      active &&
+      (active.tagName === "INPUT" ||
+        active.tagName === "TEXTAREA" ||
+        active.tagName === "SELECT" ||
+        active.isContentEditable)
+    ) {
+      return true;
+    }
+    const vv = window.visualViewport;
+    if (vv && window.innerHeight - vv.height > 120) {
+      return true;
+    }
+    return false;
+  };
+
+  const resetPullToRefresh = () => {
+    pullActiveRef.current = false;
+    pullDistanceRef.current = 0;
+    setPullDistance(0);
+  };
+
+  const handleMainTouchStart = (e: React.TouchEvent<HTMLElement>) => {
+    if (
+      isRefreshing ||
+      submitting ||
+      modalOpen ||
+      mobileMenuOpen ||
+      geminiCheckOpen ||
+      Boolean(prankModelName) ||
+      e.touches.length !== 1 ||
+      isMobileKeyboardOpen()
+    ) {
+      resetPullToRefresh();
+      return;
+    }
+    const mainEl = mainRef.current;
+    if (!mainEl || mainEl.scrollTop > 0) {
+      resetPullToRefresh();
+      return;
+    }
+    const target = e.target as HTMLElement | null;
+    if (
+      target?.closest(
+        "input, textarea, select, button, a, summary, [contenteditable='true']"
+      )
+    ) {
+      resetPullToRefresh();
+      return;
+    }
+    pullActiveRef.current = true;
+    pullStartYRef.current = e.touches[0].clientY;
+    pullStartXRef.current = e.touches[0].clientX;
+    pullDistanceRef.current = 0;
+  };
+
+  const handleMainTouchMove = (e: React.TouchEvent<HTMLElement>) => {
+    if (!pullActiveRef.current || isRefreshing || e.touches.length !== 1) return;
+    const mainEl = mainRef.current;
+    if (!mainEl || mainEl.scrollTop > 0 || isMobileKeyboardOpen()) {
+      resetPullToRefresh();
+      return;
+    }
+    const deltaY = e.touches[0].clientY - pullStartYRef.current;
+    const deltaX = e.touches[0].clientX - pullStartXRef.current;
+    if (deltaY <= 0 || Math.abs(deltaX) > Math.abs(deltaY)) {
+      pullDistanceRef.current = 0;
+      setPullDistance(0);
+      return;
+    }
+    const nextDistance = Math.min(96, Math.round(deltaY * 0.5));
+    pullDistanceRef.current = nextDistance;
+    setPullDistance(nextDistance);
+  };
+
+  const handleMainTouchEnd = () => {
+    if (!pullActiveRef.current) return;
+    const reachedThreshold = pullDistanceRef.current >= PULL_REFRESH_THRESHOLD;
+    pullActiveRef.current = false;
+    if (reachedThreshold && !isRefreshing && !isMobileKeyboardOpen()) {
+      setIsRefreshing(true);
+      setPullDistance(PULL_REFRESH_THRESHOLD);
+      window.location.reload();
+      return;
+    }
+    pullDistanceRef.current = 0;
+    setPullDistance(0);
+  };
+
   const updateStatus = (message: string) => {
     lastStatusChangeRef.current = Date.now();
     setSubmitLabel(message);
@@ -1165,12 +1264,44 @@ export default function App() {
         {/* Conversation Thread / Empty State */}
         <main
           ref={mainRef}
-          className={`flex-1 min-h-0 w-full max-w-[820px] mx-auto px-4 sm:px-6 flex flex-col overflow-y-auto overscroll-contain ${
+          onTouchStart={handleMainTouchStart}
+          onTouchMove={handleMainTouchMove}
+          onTouchEnd={handleMainTouchEnd}
+          onTouchCancel={handleMainTouchEnd}
+          className={`relative flex-1 min-h-0 w-full max-w-[820px] mx-auto px-4 sm:px-6 flex flex-col overflow-y-auto overscroll-y-auto ${
             activeSession || pendingTurn || localMessages.length > 0
               ? "py-6 pb-8 gap-6"
               : "justify-center py-4 gap-4"
           }`}
         >
+          {(pullDistance > 0 || isRefreshing) && (
+            <div
+              aria-live="polite"
+              className="pointer-events-none fixed left-1/2 top-16 z-30 flex items-center gap-2 rounded-full border border-light-border bg-light-surface px-3.5 py-1.5 text-[12px] font-medium text-light-on-surface-muted shadow-sm"
+              style={{
+                transform: `translate(-50%, ${isRefreshing ? 8 : Math.min(36, pullDistance - 28)}px)`,
+                opacity: isRefreshing ? 1 : Math.min(1, pullDistance / PULL_REFRESH_THRESHOLD),
+                transition: pullActiveRef.current ? "none" : "transform 180ms ease, opacity 180ms ease",
+              }}
+            >
+              <Loader2
+                className={`h-3.5 w-3.5 text-primary ${isRefreshing ? "animate-spin" : ""}`}
+                style={
+                  isRefreshing
+                    ? undefined
+                    : { transform: `rotate(${Math.min(360, pullDistance * 5)}deg)` }
+                }
+                aria-hidden="true"
+              />
+              <span>
+                {isRefreshing
+                  ? "Memuat ulang..."
+                  : pullDistance >= PULL_REFRESH_THRESHOLD
+                    ? "Lepas untuk memuat ulang"
+                    : "Tarik untuk memuat ulang"}
+              </span>
+            </div>
+          )}
           {errorBanner && (
             <div
               role="alert"

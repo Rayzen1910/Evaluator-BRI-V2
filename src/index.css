@@ -131,7 +131,7 @@
   body {
     height: 100%;
     overflow: hidden;
-    overscroll-behavior: none;
+    overscroll-behavior-y: auto;
     background-color: var(--bg-app);
     color: var(--text-primary);
     font-family: var(--font-body);
