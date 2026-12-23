@@ -4,6 +4,7 @@ import {
   ChevronRight,
   CloudUpload,
   Database,
+  Download,
   Eye,
   EyeOff,
   FileText,
@@ -15,12 +16,13 @@ import {
   Sparkles,
   Sun,
   Trash2,
+  Upload,
   X,
 } from "lucide-react";
-import { AppSettings, HealthStatus, ScriptFile } from "../types";
+import { AppSettings, EvaluationSession, HealthStatus, ScriptFile } from "../types";
 import { formatBytes } from "../utils/formatters";
 import { extractScriptText } from "../utils/scriptExtractor";
-import { loadStoredSessions } from "../services/storage";
+import { loadStoredSessions, saveStoredSessions } from "../services/storage";
 import {
   normalizeApiKeys,
   testAllApiKeys,
@@ -57,6 +59,161 @@ function splitAndDedupeApiKeys(
   return result;
 }
 
+const SCRIPT_PACK_FORMAT = "evaluator-bri-script-pack";
+const HISTORY_BACKUP_FORMAT = "evaluator-bri-history-backup";
+
+function downloadJsonFile(filename: string, payload: unknown): void {
+  const blob = new Blob([JSON.stringify(payload, null, 2)], {
+    type: "application/json;charset=utf-8",
+  });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function parseScriptPackJson(
+  raw: string
+): { valid: ScriptFile[]; invalidCount: number } | { error: string } {
+  let data: unknown;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    return { error: "Isi file bukan format .json yang valid." };
+  }
+
+  let list: unknown;
+  if (Array.isArray(data)) {
+    list = data;
+  } else if (data && typeof data === "object") {
+    const obj = data as Record<string, unknown>;
+    if (obj.format && obj.format !== SCRIPT_PACK_FORMAT) {
+      return {
+        error: "Format file tidak cocok. Pilih file paket skrip (.json) dari aplikasi ini.",
+      };
+    }
+    list = obj.scripts;
+  } else {
+    return { error: "Isi file paket skrip tidak dikenali." };
+  }
+
+  if (!Array.isArray(list)) {
+    return { error: "Daftar skrip tidak ditemukan di dalam file .json." };
+  }
+
+  const valid: ScriptFile[] = [];
+  let invalidCount = 0;
+  const now = Date.now();
+
+  for (const item of list) {
+    if (!item || typeof item !== "object") {
+      invalidCount += 1;
+      continue;
+    }
+    const rec = item as Record<string, unknown>;
+    const name = typeof rec.name === "string" ? rec.name.trim() : "";
+    const content = typeof rec.content === "string" ? rec.content : null;
+    if (!name || content === null) {
+      invalidCount += 1;
+      continue;
+    }
+    const byteSize = new TextEncoder().encode(content).byteLength;
+    const sizeLabel =
+      typeof rec.sizeLabel === "string" && rec.sizeLabel.trim()
+        ? rec.sizeLabel.trim()
+        : formatBytes(byteSize);
+    const id =
+      typeof rec.id === "string" && rec.id.trim()
+        ? rec.id.trim()
+        : `script-${now}-${valid.length}-${Math.random().toString(36).slice(2, 7)}`;
+    const uploadedAt =
+      typeof rec.uploadedAt === "number" && Number.isFinite(rec.uploadedAt)
+        ? rec.uploadedAt
+        : now;
+    const active = typeof rec.active === "boolean" ? rec.active : true;
+    valid.push({ id, name, sizeLabel, active, content, uploadedAt });
+  }
+
+  if (valid.length === 0 && list.length > 0) {
+    return { error: "Tidak ada data skrip valid di dalam file .json." };
+  }
+  return { valid, invalidCount };
+}
+
+function parseHistoryBackupJson(
+  raw: string
+): { valid: EvaluationSession[]; invalidCount: number } | { error: string } {
+  let data: unknown;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    return { error: "Isi file bukan format .json yang valid." };
+  }
+
+  let list: unknown;
+  if (Array.isArray(data)) {
+    list = data;
+  } else if (data && typeof data === "object") {
+    const obj = data as Record<string, unknown>;
+    if (obj.format && obj.format !== HISTORY_BACKUP_FORMAT) {
+      return {
+        error:
+          "Format file tidak cocok. Pilih file cadangan riwayat (.json) dari aplikasi ini.",
+      };
+    }
+    list = obj.sessions;
+  } else {
+    return { error: "Isi file cadangan riwayat tidak dikenali." };
+  }
+
+  if (!Array.isArray(list)) {
+    return { error: "Daftar riwayat tidak ditemukan di dalam file .json." };
+  }
+
+  const valid: EvaluationSession[] = [];
+  let invalidCount = 0;
+
+  for (const item of list) {
+    if (!item || typeof item !== "object") {
+      invalidCount += 1;
+      continue;
+    }
+    const rec = item as Record<string, unknown>;
+    const evalObj =
+      rec.evaluation && typeof rec.evaluation === "object"
+        ? (rec.evaluation as Record<string, unknown>)
+        : null;
+    if (
+      typeof rec.id !== "string" ||
+      !rec.id.trim() ||
+      typeof rec.sidebarLabel !== "string" ||
+      typeof rec.headerTitle !== "string" ||
+      typeof rec.createdAt !== "number" ||
+      !Number.isFinite(rec.createdAt) ||
+      typeof rec.selectedRole !== "string" ||
+      typeof rec.userNote !== "string" ||
+      !evalObj ||
+      typeof evalObj.role !== "string" ||
+      typeof evalObj.summary !== "string" ||
+      typeof evalObj.overallStatus !== "string" ||
+      !Array.isArray(rec.followUps)
+    ) {
+      invalidCount += 1;
+      continue;
+    }
+    valid.push(item as EvaluationSession);
+  }
+
+  if (valid.length === 0 && list.length > 0) {
+    return { error: "Tidak ada data riwayat valid di dalam file .json." };
+  }
+  return { valid, invalidCount };
+}
+
 interface ScriptsAndSettingsModalProps {
   open: boolean;
   activeTab: "skrip" | "pengaturan";
@@ -72,6 +229,7 @@ interface ScriptsAndSettingsModalProps {
   onClearAllScripts: () => void;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onClearHistory: () => void;
+  onSessionsRestored?: (sessions: EvaluationSession[]) => void;
   onCheckHealth: () => void;
   settingsCategoryRequest?: "kunci" | null;
 }
@@ -89,9 +247,12 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
   onClearAllScripts,
   onUpdateSettings,
   onClearHistory,
+  onSessionsRestored,
   settingsCategoryRequest,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const scriptPackInputRef = useRef<HTMLInputElement | null>(null);
+  const historyBackupInputRef = useRef<HTMLInputElement | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
 
   const [subCategory, setSubCategory] =
@@ -110,6 +271,11 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [duplicateNotice, setDuplicateNotice] = useState<string | null>(null);
+  const [scriptPackNotice, setScriptPackNotice] = useState<string | null>(null);
+  const [scriptPackError, setScriptPackError] = useState<string | null>(null);
+  const [historyNotice, setHistoryNotice] = useState<string | null>(null);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [backupBusy, setBackupBusy] = useState(false);
   const [previewScript, setPreviewScript] = useState<ScriptFile | null>(null);
   const [confirmClearScripts, setConfirmClearScripts] = useState(false);
   const [confirmClearHistory, setConfirmClearHistory] = useState(false);
@@ -294,6 +460,10 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
       setGeminiNotice(null);
       setOpenRouterNotice(null);
       setFreeAiNotice(null);
+      setScriptPackNotice(null);
+      setScriptPackError(null);
+      setHistoryNotice(null);
+      setHistoryError(null);
       setConfirmClearScripts(false);
       setConfirmClearHistory(false);
       void loadStoredSessions()
@@ -374,6 +544,192 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
     setDragging(false);
     if (e.dataTransfer.files?.length) {
       void processFiles(e.dataTransfer.files);
+    }
+  };
+
+  const handleExportScriptPack = () => {
+    setScriptPackError(null);
+    setScriptPackNotice(null);
+    if (scripts.length === 0) {
+      setScriptPackError("Belum ada skrip yang bisa diekspor.");
+      return;
+    }
+    // Strictly export ONLY script metadata/content — never API keys or settings.
+    const safeScripts = scripts.map((s) => ({
+      id: s.id,
+      name: s.name,
+      sizeLabel: s.sizeLabel,
+      active: s.active,
+      content: s.content,
+      uploadedAt: s.uploadedAt,
+    }));
+    downloadJsonFile("paket-skrip-bri.json", {
+      format: SCRIPT_PACK_FORMAT,
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      scripts: safeScripts,
+    });
+    setScriptPackNotice(
+      `${safeScripts.length} skrip berhasil diekspor ke paket-skrip-bri.json (tanpa kunci akses).`
+    );
+  };
+
+  const handleImportScriptPack = async (file: File) => {
+    setScriptPackError(null);
+    setScriptPackNotice(null);
+    setBackupBusy(true);
+    try {
+      const text = await file.text();
+      const parsed = parseScriptPackJson(text);
+      if ("error" in parsed) {
+        setScriptPackError(parsed.error);
+        return;
+      }
+
+      const duplicateKey = (name: string, size: string) =>
+        `${name.trim().toLowerCase()}|${size}`;
+      const contentKey = (name: string, content: string) =>
+        `${name.trim().toLowerCase()}|${content.trim()}`;
+
+      // Check duplicates against ALL scripts (active and inactive).
+      const existingIds = new Set(scripts.map((s) => s.id));
+      const seenKeys = new Set(
+        scripts.map((s) => duplicateKey(s.name, s.sizeLabel))
+      );
+      const seenContents = new Set(
+        scripts.map((s) => contentKey(s.name, s.content))
+      );
+
+      const added: ScriptFile[] = [];
+      let skippedDuplicates = 0;
+      const now = Date.now();
+
+      parsed.valid.forEach((incoming, idx) => {
+        const key = duplicateKey(incoming.name, incoming.sizeLabel);
+        const cKey = contentKey(incoming.name, incoming.content);
+        if (seenKeys.has(key) || seenContents.has(cKey)) {
+          skippedDuplicates += 1;
+          return;
+        }
+        seenKeys.add(key);
+        seenContents.add(cKey);
+        const safeId =
+          incoming.id && !existingIds.has(incoming.id)
+            ? incoming.id
+            : `script-${now}-${idx}-${Math.random().toString(36).slice(2, 7)}`;
+        existingIds.add(safeId);
+        added.push({
+          ...incoming,
+          id: safeId,
+        });
+      });
+
+      if (added.length > 0) {
+        onAddScripts(added);
+      }
+
+      const parts: string[] = [];
+      if (added.length > 0) {
+        parts.push(`${added.length} skrip berhasil diimpor`);
+      } else {
+        parts.push("Tidak ada skrip baru yang ditambahkan");
+      }
+      if (skippedDuplicates > 0) {
+        parts.push(`${skippedDuplicates} duplikat dilewati`);
+      }
+      if (parsed.invalidCount > 0) {
+        parts.push(`${parsed.invalidCount} data tidak sesuai format dilewati`);
+      }
+      setScriptPackNotice(`${parts.join(", ")}.`);
+    } catch {
+      setScriptPackError(
+        "File paket skrip gagal dibaca. Pastikan file berformat .json yang valid."
+      );
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const handleExportHistoryBackup = async () => {
+    setHistoryError(null);
+    setHistoryNotice(null);
+    setBackupBusy(true);
+    try {
+      const stored = (await loadStoredSessions()) ?? [];
+      const dateStr = new Date().toISOString().slice(0, 10);
+      const filename = `cadangan-riwayat-bri-${dateStr}.json`;
+      // Strictly export ONLY evaluation history — never API keys or settings.
+      downloadJsonFile(filename, {
+        format: HISTORY_BACKUP_FORMAT,
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        sessions: stored,
+      });
+      setHistoryCount(stored.length);
+      setHistoryNotice(
+        `${stored.length} riwayat evaluasi berhasil dicadangkan ke ${filename} (tanpa kunci akses).`
+      );
+    } catch {
+      setHistoryError("Gagal membuat cadangan riwayat evaluasi.");
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const handleImportHistoryBackup = async (file: File) => {
+    setHistoryError(null);
+    setHistoryNotice(null);
+    setBackupBusy(true);
+    try {
+      const text = await file.text();
+      const parsed = parseHistoryBackupJson(text);
+      if ("error" in parsed) {
+        setHistoryError(parsed.error);
+        return;
+      }
+
+      const existing = (await loadStoredSessions()) ?? [];
+      const seenIds = new Set(existing.map((s) => s.id));
+      const added: EvaluationSession[] = [];
+      let skippedDuplicates = 0;
+
+      for (const session of parsed.valid) {
+        if (seenIds.has(session.id)) {
+          skippedDuplicates += 1;
+          continue;
+        }
+        seenIds.add(session.id);
+        added.push(session);
+      }
+
+      const merged = [...added, ...existing].sort(
+        (a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0)
+      );
+      if (added.length > 0) {
+        await saveStoredSessions(merged);
+        onSessionsRestored?.(merged);
+      }
+      setHistoryCount(merged.length);
+
+      const parts: string[] = [];
+      if (added.length > 0) {
+        parts.push(`${added.length} riwayat evaluasi berhasil dipulihkan`);
+      } else {
+        parts.push("Tidak ada riwayat baru yang ditambahkan");
+      }
+      if (skippedDuplicates > 0) {
+        parts.push(`${skippedDuplicates} duplikat dilewati`);
+      }
+      if (parsed.invalidCount > 0) {
+        parts.push(`${parsed.invalidCount} data tidak sesuai format dilewati`);
+      }
+      setHistoryNotice(`${parts.join(", ")}.`);
+    } catch {
+      setHistoryError(
+        "File cadangan riwayat gagal dibaca. Pastikan file berformat .json yang valid."
+      );
+    } finally {
+      setBackupBusy(false);
     }
   };
 
@@ -458,6 +814,32 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
       }}
     >
       <section className="inset-0 w-full h-[100dvh] max-h-[100dvh] bg-[var(--bg-surface,theme(colors.light-surface))] rounded-none shadow-[0_20px_50px_rgba(15,23,42,0.20)] overflow-hidden flex flex-col md:inset-auto md:max-w-4xl md:h-[600px] md:max-h-[90vh] md:border md:border-[var(--border-subtle,theme(colors.light-border))] md:rounded-[16px]">
+        <input
+          ref={scriptPackInputRef}
+          type="file"
+          accept=".json,application/json"
+          className="hidden"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) {
+              void handleImportScriptPack(file);
+              e.target.value = "";
+            }
+          }}
+        />
+        <input
+          ref={historyBackupInputRef}
+          type="file"
+          accept=".json,application/json"
+          className="hidden"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) {
+              void handleImportHistoryBackup(file);
+              e.target.value = "";
+            }
+          }}
+        />
         {/* Mobile Header */}
         <header className="sticky top-0 z-20 flex shrink-0 items-center gap-2 border-b border-[var(--border-subtle,theme(colors.light-border))] bg-[var(--bg-surface,theme(colors.light-surface))] px-3 py-3 md:hidden">
           <button
@@ -927,44 +1309,82 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
 
                   {/* Active Files List */}
                   <div className="flex flex-col gap-2">
-                    <div className="flex items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <h3 className="font-title text-[14.5px] leading-[21px] font-semibold text-[var(--text-primary,theme(colors.light-on-surface))] tabular-nums">
                         File Aktif ({activeScriptCount})
                       </h3>
-                      {scripts.length > 0 && (
-                        <div className="flex items-center gap-2 max-sm:flex-col max-sm:items-stretch">
-                          {confirmClearScripts ? (
-                            <>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={scripts.length === 0 || backupBusy}
+                          onClick={handleExportScriptPack}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] bg-[var(--bg-surface,theme(colors.light-surface))] text-[var(--text-primary,theme(colors.light-on-surface))] border border-[var(--border-subtle,theme(colors.light-border))] text-[12px] leading-[16px] font-medium hover:bg-[var(--bg-surface-muted,theme(colors.light-surface-subtle))] transition-colors whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                          <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Ekspor Paket</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={backupBusy}
+                          onClick={() => scriptPackInputRef.current?.click()}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] bg-[var(--bg-surface,theme(colors.light-surface))] text-primary border border-primary/30 text-[12px] leading-[16px] font-medium hover:bg-primary-tint/50 transition-colors whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                          <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Impor Paket</span>
+                        </button>
+                        {scripts.length > 0 && (
+                          <div className="flex items-center gap-2 pl-1">
+                            {confirmClearScripts ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmClearScripts(false)}
+                                  className="text-[12px] font-medium text-[var(--text-secondary,theme(colors.light-on-surface-muted))] hover:text-[var(--text-primary,theme(colors.light-on-surface))]"
+                                >
+                                  Batal
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onClearAllScripts();
+                                    setConfirmClearScripts(false);
+                                  }}
+                                  className="text-[12px] font-semibold text-danger hover:underline"
+                                >
+                                  Yakin Hapus?
+                                </button>
+                              </>
+                            ) : (
                               <button
                                 type="button"
-                                onClick={() => setConfirmClearScripts(false)}
-                                className="text-[12px] font-medium text-[var(--text-secondary,theme(colors.light-on-surface-muted))] hover:text-[var(--text-primary,theme(colors.light-on-surface))]"
+                                onClick={() => setConfirmClearScripts(true)}
+                                className="text-[12px] leading-[16px] font-medium text-[var(--text-secondary,theme(colors.light-on-surface-muted))] hover:text-danger transition-colors"
                               >
-                                Batal
+                                Hapus Semua
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  onClearAllScripts();
-                                  setConfirmClearScripts(false);
-                                }}
-                                className="text-[12px] font-semibold text-danger hover:underline"
-                              >
-                                Yakin Hapus?
-                              </button>
-                            </>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => setConfirmClearScripts(true)}
-                              className="text-[12px] leading-[16px] font-medium text-[var(--text-secondary,theme(colors.light-on-surface-muted))] hover:text-danger transition-colors"
-                            >
-                              Hapus Semua
-                            </button>
-                          )}
-                        </div>
-                      )}
+                            )}
+                          </div>
+                        )}
+                      </div>
                     </div>
+
+                    {scriptPackNotice && (
+                      <div
+                        role="status"
+                        className="px-3 py-2 rounded-[10px] bg-primary-tint border border-primary/20 text-on-primary-tint text-[13px] leading-[18px]"
+                      >
+                        {scriptPackNotice}
+                      </div>
+                    )}
+
+                    {scriptPackError && (
+                      <div
+                        role="alert"
+                        className="px-3 py-2 rounded-[10px] bg-danger-tint border border-danger/20 text-on-danger-tint text-[13px] leading-[18px]"
+                      >
+                        {scriptPackError}
+                      </div>
+                    )}
 
                     {scripts.length === 0 ? (
                       <div className="border border-[var(--border-subtle,theme(colors.light-border))] rounded-[12px] bg-[var(--bg-surface-muted,theme(colors.light-surface-subtle))] px-4 py-6 text-center text-[13px] text-[var(--text-secondary,theme(colors.light-on-surface-muted))]">
@@ -1646,6 +2066,94 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                         }`}
                       />
                     </button>
+                  </div>
+
+                  {/* Paket Skrip (Tanpa Kunci) */}
+                  <div className="p-4 flex flex-col gap-2.5">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="flex flex-col gap-0.5">
+                        <span className="text-[14px] leading-[20px] font-medium text-[var(--text-primary,theme(colors.light-on-surface))]">
+                          Paket Skrip (Tanpa Kunci)
+                        </span>
+                        <span className="text-[12px] leading-[16px] text-[var(--text-secondary,theme(colors.light-on-surface-muted))]">
+                          Simpan atau bagikan daftar skrip saja sebagai file `.json` tanpa menyertakan kunci akses apa pun.
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={scripts.length === 0 || backupBusy}
+                          onClick={handleExportScriptPack}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] bg-[var(--bg-surface,theme(colors.light-surface))] text-[var(--text-primary,theme(colors.light-on-surface))] border border-[var(--border-subtle,theme(colors.light-border))] text-[12.5px] leading-[18px] font-medium hover:bg-[var(--bg-surface-muted,theme(colors.light-surface-subtle))] transition-colors whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                          <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Ekspor</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={backupBusy}
+                          onClick={() => scriptPackInputRef.current?.click()}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] bg-primary text-on-primary text-[12.5px] leading-[18px] font-medium hover:opacity-95 transition-colors whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                          <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Impor</span>
+                        </button>
+                      </div>
+                    </div>
+                    {scriptPackNotice && (
+                      <p role="status" className="text-[12px] leading-[16px] text-primary font-medium">
+                        {scriptPackNotice}
+                      </p>
+                    )}
+                    {scriptPackError && (
+                      <p role="alert" className="text-[12px] leading-[16px] text-danger font-medium">
+                        {scriptPackError}
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Cadangkan & Pulihkan Riwayat */}
+                  <div className="p-4 flex flex-col gap-2.5">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="flex flex-col gap-0.5">
+                        <span className="text-[14px] leading-[20px] font-medium text-[var(--text-primary,theme(colors.light-on-surface))]">
+                          Cadangan &amp; Pulihkan Riwayat
+                        </span>
+                        <span className="text-[12px] leading-[16px] text-[var(--text-secondary,theme(colors.light-on-surface-muted))]">
+                          Simpan seluruh riwayat evaluasi ke file `.json` atau pulihkan kembali ke browser ini.
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={backupBusy}
+                          onClick={() => void handleExportHistoryBackup()}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] bg-[var(--bg-surface,theme(colors.light-surface))] text-[var(--text-primary,theme(colors.light-on-surface))] border border-[var(--border-subtle,theme(colors.light-border))] text-[12.5px] leading-[18px] font-medium hover:bg-[var(--bg-surface-muted,theme(colors.light-surface-subtle))] transition-colors whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                          <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Cadangkan</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={backupBusy}
+                          onClick={() => historyBackupInputRef.current?.click()}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] bg-primary text-on-primary text-[12.5px] leading-[18px] font-medium hover:opacity-95 transition-colors whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                          <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Pulihkan</span>
+                        </button>
+                      </div>
+                    </div>
+                    {historyNotice && (
+                      <p role="status" className="text-[12px] leading-[16px] text-primary font-medium">
+                        {historyNotice}
+                      </p>
+                    )}
+                    {historyError && (
+                      <p role="alert" className="text-[12px] leading-[16px] text-danger font-medium">
+                        {historyError}
+                      </p>
+                    )}
                   </div>
 
                   {/* Hapus Riwayat Chat */}

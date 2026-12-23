@@ -2351,6 +2351,13 @@ export default function App() {
           setSessions([]);
           setActiveSessionId(null);
         }}
+        onSessionsRestored={(restored) => {
+          const next = normalizeSessions(restored);
+          setSessions(next);
+          setActiveSessionId((prev) =>
+            prev && next.some((s) => s.id === prev) ? prev : next[0]?.id ?? null
+          );
+        }}
         onCheckHealth={() => {}}
       />
 
