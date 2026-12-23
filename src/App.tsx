@@ -813,12 +813,55 @@ export default function App() {
       if (!hasDirectKey) {
         throw new Error(MSG_NO_KEY);
       }
+      let mediaToSend: File | null = fileToSend;
+      const isVideoUpload = Boolean(
+        fileToSend &&
+          (fileToSend.type.startsWith("video/") ||
+            (!fileToSend.type && /\.(mp4|mov|webm|mkv)$/i.test(fileToSend.name)))
+      );
+      const isLikelyDesktop =
+        typeof window !== "undefined" &&
+        typeof window.matchMedia === "function" &&
+        !window.matchMedia("(max-width: 767px)").matches &&
+        !window.matchMedia("(hover: none) and (pointer: coarse)").matches;
+
+      if (settings.fastModeAudioOnly && isVideoUpload && fileToSend && isLikelyDesktop) {
+        try {
+          const { isDesktopCapable, extractAudioOnDesktop } = await import(
+            "./services/audioExtractor"
+          );
+          if (isDesktopCapable()) {
+            onRunStatus("Mengekstrak audio dari video (Mode Cepat desktop)...");
+            mediaToSend = await extractAudioOnDesktop(fileToSend, {
+              onStatus: onRunStatus,
+              signal: controller.signal,
+            });
+          }
+        } catch (extractErr) {
+          if (controller.signal.aborted || isStale() || isAbortError(extractErr)) {
+            throw extractErr;
+          }
+          mediaToSend = fileToSend;
+          onRunStatus(
+            "Ekstraksi audio dilewati, mengirim video utuh untuk dinilai suara & skripnya..."
+          );
+        }
+      }
+      if (isStale() || controller.signal.aborted) {
+        if (isStale()) return;
+        setComposerText(rawInputText);
+        setAttachedFile(fileToSend);
+        setAttachedDuration(durToSend);
+        setNoticeBanner("Proses dihentikan.");
+        return;
+      }
+
       const evaluation: EvaluationResult = await evaluateRoleplayDirect({
         apiKey: geminiApiKeys[0],
         apiKeys: geminiApiKeys,
-        media: fileToSend,
-        mediaName: fileToSend?.name,
-        mediaMimeType: fileToSend?.type,
+        media: mediaToSend,
+        mediaName: mediaToSend?.name,
+        mediaMimeType: mediaToSend?.type,
         note: noteToSend,
         role: roleToSend,
         activeScripts: activeScriptList,
