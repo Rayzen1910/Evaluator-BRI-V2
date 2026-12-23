@@ -299,6 +299,7 @@ function isQuotaOrRateLimitError(err: unknown): boolean {
 interface CallWithKeyAndModelOptions {
   perModelTimeoutMs?: number;
   onStatus?: (message: string) => void;
+  signal?: AbortSignal;
 }
 
 /**
@@ -316,9 +317,11 @@ async function callWithKeyAndModelFallback<T>(
   let lastError: unknown;
 
   for (let keyIndex = 0; keyIndex < keys.length; keyIndex++) {
+    if (options?.signal?.aborted) throw new Error(MSG_CANCELLED);
     const key = keys[keyIndex];
     const hasNextKey = keyIndex < keys.length - 1;
     for (let i = 0; i < GEMINI_MODEL_CHAIN.length; i++) {
+      if (options?.signal?.aborted) throw new Error(MSG_CANCELLED);
       const model = GEMINI_MODEL_CHAIN[i];
       const isLastModel = i === GEMINI_MODEL_CHAIN.length - 1;
       try {
@@ -326,7 +329,9 @@ async function callWithKeyAndModelFallback<T>(
         return { result, modelUsed: model, keyUsed: key };
       } catch (err) {
         lastError = err;
-        if (err instanceof Error && err.message === MSG_CANCELLED) throw err;
+        if (options?.signal?.aborted || (err instanceof Error && err.message === MSG_CANCELLED)) {
+          throw new Error(MSG_CANCELLED);
+        }
 
         if (isAuthError(err)) {
           if (hasNextKey) {
@@ -895,12 +900,15 @@ export interface FollowUpDirectParams {
   activeScripts?: ScriptLike[];
   onStatus?: (message: string) => void;
   perModelTimeoutMs?: number;
+  signal?: AbortSignal;
 }
 
 const STATIC_FOLLOW_UP_RULES = `Anda adalah penilai roleplay BRI yang menjawab pertanyaan lanjutan mengenai hasil penilaian roleplay.
 Jawab singkat, jelas, langsung ke inti, dan dalam Bahasa Indonesia yang santun.
 Sebutkan waktu kejadian [MM:SS] persis dari data penilaian bila relevan.
-Jangan mengarang informasi di luar data penilaian dan skrip yang diberikan setelah aturan ini.`;
+Jangan mengarang informasi di luar data penilaian dan skrip yang diberikan setelah aturan ini.
+Batasan cakupan ketat: jika pengguna menanyakan hal apa pun di luar evaluasi roleplay layanan BRI, skrip aktif, SLA, daftar penilaian, atau transkrip (termasuk teks acak/tidak jelas), jawab singkat dan sopan persis dengan kalimat ini:
+"Maaf, saya hanya diprogram untuk membantu evaluasi dan tanya-jawab seputar roleplay layanan BRI berdasarkan video serta skrip aktif."`;
 
 /** Menjawab satu pertanyaan lanjutan langsung dari peramban. */
 export async function followUpDirect(
@@ -916,6 +924,7 @@ export async function followUpDirect(
   if (!question) throw new Error("Pertanyaan tidak boleh kosong.");
   const evaluation = params.evaluation ?? params.session?.evaluation;
   if (!evaluation) throw new Error("Data hasil penilaian tidak ditemukan.");
+  if (params.signal?.aborted) throw new Error(MSG_CANCELLED);
 
   const scriptsContext =
     params.activeScripts && params.activeScripts.length > 0
@@ -942,6 +951,7 @@ export async function followUpDirect(
   const { result } = await callWithKeyAndModelFallback(
     apiKeys,
     async (key, model) => {
+      if (params.signal?.aborted) throw new Error(MSG_CANCELLED);
       const ai = createClient(key);
       const interaction = await ai.interactions.create({
         model,
@@ -949,6 +959,7 @@ export async function followUpDirect(
         input: dynamicPrompt,
         store: false,
       });
+      if (params.signal?.aborted) throw new Error(MSG_CANCELLED);
       const answer = interaction.output_text?.trim();
       if (!answer) throw new RetryableError(MSG_EMPTY_RESULT);
       return answer;
@@ -956,6 +967,7 @@ export async function followUpDirect(
     {
       perModelTimeoutMs: params.perModelTimeoutMs ?? FOLLOW_UP_TIMEOUT_MS,
       onStatus: params.onStatus,
+      signal: params.signal,
     }
   );
 

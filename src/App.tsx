@@ -11,6 +11,7 @@ import {
   Lock,
   Menu,
   Plus,
+  Square,
   Video,
   X,
 } from "lucide-react";
@@ -155,6 +156,7 @@ export default function App() {
   const [submitting, setSubmitting] = useState(false);
   const [submitLabel, setSubmitLabel] = useState("Menilai roleplay...");
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [noticeBanner, setNoticeBanner] = useState<string | null>(null);
 
   const [headerWaCopied, setHeaderWaCopied] = useState(false);
   const [cardWaCopied, setCardWaCopied] = useState(false);
@@ -168,6 +170,21 @@ export default function App() {
 
   const mediaInputRef = useRef<HTMLInputElement | null>(null);
   const threadEndRef = useRef<HTMLDivElement | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  const isAbortError = (err: unknown): boolean => {
+    if (err instanceof Error) {
+      return (
+        err.name === "AbortError" ||
+        /dibatalkan|aborted/i.test(err.message)
+      );
+    }
+    return false;
+  };
+
+  const handleStop = () => {
+    abortRef.current?.abort();
+  };
   const roleDropdownRef = useRef<HTMLDivElement | null>(null);
 
   // Load sessions/scripts from IndexedDB (migrating localStorage data once)
@@ -372,6 +389,7 @@ export default function App() {
     if (!trimmed && !attachedFile) return;
 
     setErrorBanner(null);
+    setNoticeBanner(null);
 
     // If inside an active session AND no new media attached -> send follow-up Q&A
     if (activeSession && !attachedFile) {
@@ -397,12 +415,18 @@ export default function App() {
       setSubmitting(true);
       setSubmitLabel("Mencari jawaban dari hasil evaluasi...");
 
+      const controller = new AbortController();
+      abortRef.current = controller;
+
       try {
         const activeScriptList = scripts
           .filter((s) => s.active)
           .map((s) => ({ name: s.name, content: s.content }));
         let answer: string;
         const answerWithGemini = async (): Promise<string> => {
+          if (controller.signal.aborted) {
+            throw new DOMException("Aborted", "AbortError");
+          }
           if (hasDirectKey) {
             return followUpDirect({
               apiKey: geminiApiKeys[0],
@@ -411,6 +435,7 @@ export default function App() {
               question: trimmed,
               activeScripts: activeScriptList,
               onStatus: setSubmitLabel,
+              signal: controller.signal,
             });
           }
           const res = await fetch("/api/followup", {
@@ -421,6 +446,7 @@ export default function App() {
               question: trimmed,
               activeScripts: activeScriptList,
             }),
+            signal: controller.signal,
           });
           const data = await res.json();
           if (!res.ok) {
@@ -430,6 +456,9 @@ export default function App() {
         };
 
         const answerWithFreeAi = async (): Promise<string> => {
+          if (controller.signal.aborted) {
+            throw new DOMException("Aborted", "AbortError");
+          }
           return followUpWithFreeAi({
             apiKey: freeAiApiKeys[0],
             apiKeys: freeAiApiKeys,
@@ -437,6 +466,7 @@ export default function App() {
             scripts: activeScriptList,
             question: trimmed,
             onStatus: setSubmitLabel,
+            signal: controller.signal,
           });
         };
 
@@ -449,12 +479,17 @@ export default function App() {
               scripts: activeScriptList,
               question: trimmed,
               onStatus: setSubmitLabel,
+              signal: controller.signal,
             });
-          } catch {
+          } catch (err) {
+            if (controller.signal.aborted || isAbortError(err)) throw err;
             if (freeAiApiKeys.length > 0) {
               try {
                 answer = await answerWithFreeAi();
-              } catch {
+              } catch (freeAiErr) {
+                if (controller.signal.aborted || isAbortError(freeAiErr)) {
+                  throw freeAiErr;
+                }
                 answer = await answerWithGemini();
               }
             } else {
@@ -464,11 +499,19 @@ export default function App() {
         } else if (freeAiApiKeys.length > 0) {
           try {
             answer = await answerWithFreeAi();
-          } catch {
+          } catch (freeAiErr) {
+            if (controller.signal.aborted || isAbortError(freeAiErr)) {
+              throw freeAiErr;
+            }
             answer = await answerWithGemini();
           }
         } else {
           answer = await answerWithGemini();
+        }
+
+        if (controller.signal.aborted) {
+          setNoticeBanner("Proses dihentikan.");
+          return;
         }
 
         setSessions((prev) =>
@@ -493,15 +536,31 @@ export default function App() {
           threadEndRef.current?.scrollIntoView({ behavior: "smooth" });
         }, 80);
       } catch (err) {
-        setErrorBanner(
-          err instanceof Error
-            ? err.message
-            : "Terjadi kesalahan saat mengirim pertanyaan."
-        );
+        if (controller.signal.aborted || isAbortError(err)) {
+          setNoticeBanner("Proses dihentikan.");
+        } else {
+          setErrorBanner(
+            err instanceof Error
+              ? err.message
+              : "Terjadi kesalahan saat mengirim pertanyaan."
+          );
+        }
       } finally {
+        if (abortRef.current === controller) abortRef.current = null;
         setSubmitting(false);
       }
       return;
+    }
+
+    // No-video guard for new evaluation: block empty or short/random text
+    if (!attachedFile) {
+      const wordCount = trimmed.split(/\s+/).filter(Boolean).length;
+      if (trimmed.length < 20 || wordCount < 4) {
+        setNoticeBanner(
+          "Video atau audio roleplay belum dilampirkan. Silakan unggah rekaman dulu sebelum memulai evaluasi."
+        );
+        return;
+      }
     }
 
     // Otherwise -> run a NEW roleplay evaluation
@@ -522,6 +581,8 @@ export default function App() {
     const durToSend = attachedDuration;
     const noteToSend = trimmed || "Tolong evaluasi roleplay ini sesuai skrip aktif BRI.";
     const roleToSend = selectedRole;
+    const controller = new AbortController();
+    abortRef.current = controller;
 
     try {
       const activeScriptList = scripts
@@ -543,6 +604,7 @@ export default function App() {
           durationHint: durToSend,
           audioOnlyFastMode: settings.fastModeAudioOnly,
           onStatus: setSubmitLabel,
+          signal: controller.signal,
         });
       } else {
         const formData = new FormData();
@@ -562,12 +624,17 @@ export default function App() {
         const res = await fetch("/api/evaluate", {
           method: "POST",
           body: formData,
+          signal: controller.signal,
         });
         const data = await res.json();
         if (!res.ok) {
           throw new Error(data?.error || "Maaf, penilaian belum berhasil dilakukan. Silakan coba lagi.");
         }
         evaluation = data.evaluation as EvaluationResult;
+      }
+      if (controller.signal.aborted) {
+        setNoticeBanner("Proses dihentikan.");
+        return;
       }
       const now = Date.now();
       const roleplayTitle = formatRoleplayTitle(evaluation.role || roleToSend);
@@ -596,12 +663,17 @@ export default function App() {
       setAttachedFile(null);
       setAttachedDuration(undefined);
     } catch (err) {
-      setErrorBanner(
-        err instanceof Error
-          ? err.message
-          : "Terjadi kesalahan saat mengevaluasi roleplay."
-      );
+      if (controller.signal.aborted || isAbortError(err)) {
+        setNoticeBanner("Proses dihentikan.");
+      } else {
+        setErrorBanner(
+          err instanceof Error
+            ? err.message
+            : "Terjadi kesalahan saat mengevaluasi roleplay."
+        );
+      }
     } finally {
+      if (abortRef.current === controller) abortRef.current = null;
       setSubmitting(false);
     }
   };
@@ -622,7 +694,7 @@ export default function App() {
         sessions={sessions}
         activeSessionId={activeSessionId}
         roleCount={roleCount}
-        health={health}
+        health={{ ...health, geminiConfigured: canEvaluate }}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
         onNewEvaluation={handleNewEvaluation}
@@ -707,6 +779,23 @@ export default function App() {
                 onClick={() => setErrorBanner(null)}
                 aria-label="Tutup pesan error"
                 className="shrink-0 text-danger hover:opacity-80"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
+          {noticeBanner && (
+            <div
+              role="status"
+              className="flex items-start justify-between gap-3 px-4 py-3 rounded-[12px] bg-warning-tint border border-warning/20 text-on-warning-tint text-[13px] leading-[20px]"
+            >
+              <span>{noticeBanner}</span>
+              <button
+                type="button"
+                onClick={() => setNoticeBanner(null)}
+                aria-label="Tutup pemberitahuan"
+                className="shrink-0 text-on-warning-tint hover:opacity-80"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1075,24 +1164,32 @@ export default function App() {
                   <span>Hanya Suara</span>
                 </button>
 
-                {/* Primary Send Button */}
-                <button
-                  type="submit"
-                  disabled={submitting || (!composerText.trim() && !attachedFile)}
-                  aria-label="Kirim pesan"
-                  className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-primary text-on-primary shrink-0 transition-colors duration-150 hover:opacity-95 disabled:opacity-45 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                >
-                  {submitting ? (
-                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                  ) : (
+                {/* Primary Send / Stop Button */}
+                {submitting ? (
+                  <button
+                    type="button"
+                    onClick={handleStop}
+                    aria-label="Hentikan"
+                    title="Hentikan"
+                    className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-danger text-on-danger shrink-0 transition-colors duration-150 hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger"
+                  >
+                    <Square className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
+                  </button>
+                ) : (
+                  <button
+                    type="submit"
+                    disabled={!composerText.trim() && !attachedFile}
+                    aria-label="Kirim pesan"
+                    className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-primary text-on-primary shrink-0 transition-colors duration-150 hover:opacity-95 disabled:opacity-45 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  >
                     <ArrowUp className="w-[18px] h-[18px]" aria-hidden="true" />
-                  )}
-                </button>
+                  </button>
+                )}
               </div>
             </form>
 
             <p className="text-center text-[12px] leading-[16px] font-medium text-light-on-surface-muted">
-              Biarkan tab ini tetap terbuka saat video sedang dinilai.
+              AI dapat melakukan kesalahan, harap periksa kembali hasilnya. Biarkan tab ini tetap terbuka saat video sedang dinilai.
             </p>
           </div>
         </footer>
