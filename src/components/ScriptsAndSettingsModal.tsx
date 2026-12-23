@@ -89,9 +89,10 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
 
-  const [category, setCategory] = useState<SettingsCategory>(
-    activeTab === "skrip" ? "skrip" : "umum"
-  );
+  const [subCategory, setSubCategory] =
+    useState<Exclude<SettingsCategory, "skrip">>("umum");
+  const category: SettingsCategory =
+    activeTab === "skrip" ? "skrip" : subCategory;
   const [historyCount, setHistoryCount] = useState<number>(0);
 
   const [dragging, setDragging] = useState(false);
@@ -137,11 +138,13 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
     setPreviewScript(null);
     setConfirmClearScripts(false);
     setConfirmClearHistory(false);
-    setCategory(next);
     if (next === "skrip") {
       onTabChange("skrip");
-    } else if (activeTab !== "pengaturan") {
-      onTabChange("pengaturan");
+    } else {
+      setSubCategory(next);
+      if (activeTab !== "pengaturan") {
+        onTabChange("pengaturan");
+      }
     }
   };
 
@@ -246,7 +249,9 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
 
   useEffect(() => {
     if (open) {
-      setCategory(activeTab === "skrip" ? "skrip" : "umum");
+      if (activeTab !== "skrip") {
+        setSubCategory("umum");
+      }
       setGeminiDraft("");
       setOpenRouterDraft("");
       setFreeAiDraft("");
@@ -1048,7 +1053,7 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                     </ul>
                   )}
 
-                  <div className="flex items-start gap-2">
+                  <div className="flex items-center gap-2">
                     <div className="relative flex-1 min-w-0">
                       <textarea
                         id="gemini-api-key"
@@ -1186,7 +1191,7 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                     </ul>
                   )}
 
-                  <div className="flex items-start gap-2">
+                  <div className="flex items-center gap-2">
                     <div className="relative flex-1 min-w-0">
                       <textarea
                         id="openrouter-api-key"
@@ -1322,7 +1327,7 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                     </ul>
                   )}
 
-                  <div className="flex items-start gap-2">
+                  <div className="flex items-center gap-2">
                     <div className="relative flex-1 min-w-0">
                       <textarea
                         id="freeai-api-key"

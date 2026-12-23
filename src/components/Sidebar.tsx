@@ -397,7 +397,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <span className="text-[12px] leading-[16px] font-medium text-light-on-surface-muted truncate">
           {health.geminiConfigured
             ? "Penilaian Otomatis Aktif"
-            : "Layanan Belum Siap"}
+            : "Kunci Gemini Belum Diisi"}
         </span>
       </div>
     </aside>
