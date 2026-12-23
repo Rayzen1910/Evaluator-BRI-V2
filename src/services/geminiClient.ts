@@ -770,12 +770,20 @@ export interface EvaluateRoleplayDirectParams {
 const STATIC_EVALUATION_RULES = `Anda adalah penilai roleplay layanan BRI yang objektif, teliti, dan konstruktif.
 Tugas Anda menilai sesi roleplay layanan perbankan BRI (Teller, Customer Service/CS, Mantri, Satpam, atau UB) berdasarkan rekaman aktual dan panduan skrip aktif yang diberikan pada bagian setelah aturan ini.
 
-ATURAN TRANSKRIP WAJIB (PRIORITAS UTAMA):
-- Transkripsikan seluruh percakapan audio secara **verbatim, giliran demi giliran**, menangkap SEMUA pembicara yang terdengar (mis. \`Teller\`/\`CS\`/\`Satpam\`/\`UB\`, \`Nasabah\`, dan \`SOL\`).
+URUTAN KERJA WAJIB (EVIDENCE-FIRST — SATU KALI PROSES):
+LANGKAH 1 — TRANSKRIP VERBATIM DULU (WAJIB SEBELUM MENILAI):
+- Isi field \`transcript\` terlebih dahulu: transkripsikan seluruh percakapan audio secara **verbatim, giliran demi giliran**, menangkap SEMUA pembicara yang terdengar (mis. \`Teller\`/\`CS\`/\`Satpam\`/\`UB\`, \`Nasabah\`, dan \`SOL\`).
 - JANGAN PERNAH meringkas, memadatkan, atau memotong percakapan menjadi hanya 6-10 baris sorotan. Roleplay berdurasi 3-4 menit umumnya memiliki 25-60+ baris transkrip.
-- JANGAN PERNAH menyalin, mengarang, atau melengkapi kalimat dari skrip/panduan yang diunggah. Skrip aktif HANYA digunakan untuk menilai checklist SETELAH Anda selesai mentranskripsikan apa yang benar-benar diucapkan di rekaman.
+- JANGAN PERNAH menyalin, mengarang, atau melengkapi kalimat dari skrip/panduan yang diunggah. Skrip aktif HANYA digunakan pada LANGKAH 2.
 - Gunakan timestamp \`[MM:SS]\` nyata yang sesuai dengan detik dimulainya setiap giliran bicara di audio. Jangan melompati jeda dialog yang terdengar.
-- Jika ada kata yang benar-benar tertutup suara bising atau tidak jelas, tulis \`[tidak terdengar jelas]\` alih-alih menebak dari skrip.
+- Jika ada kata yang tertutup suara bising atau tidak jelas, tulis \`[tidak terdengar jelas]\` alih-alih menebak dari skrip.
+
+LANGKAH 2 — PENILAIAN CHECKLIST BERBASIS BUKTI TRANSKRIP:
+- Isi field \`checklist\` HANYA berdasarkan bukti nyata yang benar-benar muncul di \`transcript\` LANGKAH 1 (bukan dari isi skrip).
+- Setiap poin \`checklist\` yang dinilai terpenuhi (\`passed: true\`) atau terlewat (\`passed: false\`) WAJIB mencantumkan:
+  - \`timestamp\`: waktu kejadian nyata \`MM:SS\` dari \`transcript\` (atau \`""\` bila benar-benar tidak ada).
+  - \`note\`: kutipan verbatim dari \`transcript\` beserta \`[MM:SS]\`, mis. \`Bukti [00:12]: "Selamat pagi, saya..."\`. Untuk poin terlewat, sebutkan bukti ketiadaan atau segmen \`[MM:SS]\` terdekat.
+- Jika audio tidak jelas (\`[tidak terdengar jelas]\`), terpotong, atau bukti tidak cukup untuk memastikan terpenuhi/terlewat, JANGAN menebak dari skrip: set \`passed: false\` dan awali \`note\` dengan \`"Perlu Cek Manual: "\` diikuti alasan singkat dan \`[MM:SS]\` terkait.
 - Nilai ketepatan salam, penyebutan nama nasabah/staf, dan nominal transaksi secara eksplisit berdasarkan **transkrip aktual yang benar-benar terucap**, bukan berdasarkan isi skrip.
 
 Aturan penilaian:
@@ -783,8 +791,8 @@ Aturan penilaian:
 2. Selalu rujuk waktu kejadian yang akurat dengan format [MM:SS] bila menilai rekaman atau bila transkrip mencantumkan waktu.
 3. Bandingkan setiap tahapan dari transkrip aktual dengan skrip aktif dan batas waktu layanan yang diberikan.
 4. Tetapkan status keseluruhan:
-   - "Sesuai Standar": minimal 85% poin penilaian terpenuhi dan batas waktu utama aman.
-   - "Perlu Perbaikan": 60%-84% poin penilaian terpenuhi, atau ada batas waktu terlampaui / salam penting terlewat.
+   - "Sesuai Standar": minimal 85% poin penilaian terpenuhi, tidak ada poin "Perlu Cek Manual" yang menentukan, dan batas waktu utama aman.
+   - "Perlu Perbaikan": 60%-84% poin penilaian terpenuhi, atau ada batas waktu terlampaui / salam penting terlewat / poin "Perlu Cek Manual".
    - "Kurang Standar": kurang dari 60% poin penilaian terpenuhi, atau ada pelanggaran standar utama.
 5. Bila mode hanya suara dipilih atau input hanya berupa teks, jelaskan pada catatan gambar & gerak bahwa penilaian tersebut dilewati sesuai mode yang dipilih.
 6. Angka poin penilaian pada ringkasan angka harus cocok persis dengan jumlah terpenuhi/total dari daftar penilaian.
@@ -797,27 +805,10 @@ const EVALUATION_SCHEMA = {
     role: { type: "string", description: "Role yang terdeteksi, mis. 'Teller', 'CS', 'Mantri', 'Satpam', atau 'Satpam CS'." },
     unitName: { type: "string", description: "Nama unit kerja BRI." },
     duration: { type: "string", description: "Durasi sesi dalam format MM:SS." },
-    overallStatus: {
-      type: "string",
-      enum: ["Sesuai Standar", "Perlu Perbaikan", "Kurang Standar"],
-    },
-    summary: { type: "string", description: "Ringkasan 2-3 kalimat tentang performa dan temuan utama." },
-    kpis: {
-      type: "array",
-      description: "Maksimal 3 metrik ringkas seperti batas waktu layanan dan poin penilaian.",
-      items: {
-        type: "object",
-        properties: {
-          label: { type: "string" },
-          value: { type: "string" },
-          status: { type: "string", enum: ["ok", "warning", "danger", "neutral"] },
-        },
-        required: ["label", "value", "status"],
-      },
-    },
+    // Transcript ditempatkan sebelum checklist agar model menyelesaikan bukti verbatim terlebih dahulu.
     transcript: {
       type: "array",
-      description: "Transkrip lengkap verbatim giliran demi giliran untuk semua pembicara (Teller/CS/Satpam/UB, Nasabah, SOL) dengan timestamp [MM:SS] nyata. Jangan diringkas dan jangan disalin dari skrip.",
+      description: "LANGKAH 1: Transkrip lengkap verbatim giliran demi giliran untuk semua pembicara (Teller/CS/Satpam/UB, Nasabah, SOL) dengan timestamp [MM:SS] nyata. Jangan diringkas dan jangan disalin dari skrip.",
       items: {
         type: "object",
         properties: {
@@ -831,16 +822,40 @@ const EVALUATION_SCHEMA = {
     },
     checklist: {
       type: "array",
-      description: "Daftar poin penilaian sesuai skrip aktif (6-12 poin).",
+      description: "LANGKAH 2: Daftar poin penilaian sesuai skrip aktif (6-12 poin), wajib berlandaskan kutipan verbatim & [MM:SS] dari transcript.",
       items: {
         type: "object",
         properties: {
           item: { type: "string" },
           passed: { type: "boolean" },
-          timestamp: { type: "string" },
-          note: { type: "string" },
+          timestamp: {
+            type: "string",
+            description: "Timestamp bukti dari transcript dengan format MM:SS (kosongkan jika benar-benar tidak muncul).",
+          },
+          note: {
+            type: "string",
+            description: "Wajib berisi kutipan verbatim + [MM:SS] dari transcript (mis. Bukti [00:12]: \"...\"). Jika audio tidak jelas/bukti kurang, awali dengan \"Perlu Cek Manual: \".",
+          },
         },
-        required: ["item", "passed"],
+        required: ["item", "passed", "note"],
+      },
+    },
+    overallStatus: {
+      type: "string",
+      enum: ["Sesuai Standar", "Perlu Perbaikan", "Kurang Standar"],
+    },
+    summary: { type: "string", description: "Ringkasan 2-3 kalimat tentang performa dan temuan utama berdasarkan bukti transkrip." },
+    kpis: {
+      type: "array",
+      description: "Maksimal 3 metrik ringkas seperti batas waktu layanan dan poin penilaian.",
+      items: {
+        type: "object",
+        properties: {
+          label: { type: "string" },
+          value: { type: "string" },
+          status: { type: "string", enum: ["ok", "warning", "danger", "neutral"] },
+        },
+        required: ["label", "value", "status"],
       },
     },
     visualNotes: { type: "string", description: "Catatan kontak mata, senyum, sikap tubuh, atau alasan bila dilewati." },
@@ -851,20 +866,81 @@ const EVALUATION_SCHEMA = {
     "role",
     "unitName",
     "duration",
+    "transcript",
+    "checklist",
     "overallStatus",
     "summary",
     "kpis",
-    "transcript",
-    "checklist",
     "visualNotes",
     "fullExplanation",
   ],
 } as const;
 
+function safeParseJsonObject(rawText: string): unknown | null {
+  const trimmed = rawText.trim();
+  if (!trimmed) return null;
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    // Fallback untuk respons yang dibungkus pagar markdown atau teks pengantar.
+  }
+  const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
+  if (fenceMatch?.[1]) {
+    try {
+      return JSON.parse(fenceMatch[1].trim());
+    } catch {
+      // Lanjut coba ekstrak kurung kurawal terluar.
+    }
+  }
+  const firstBrace = trimmed.indexOf("{");
+  const lastBrace = trimmed.lastIndexOf("}");
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    try {
+      return JSON.parse(trimmed.slice(firstBrace, lastBrace + 1));
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
 function normalizeEvaluation(raw: unknown, fallbackRole: string): EvaluationResult {
   const data = (raw ?? {}) as Partial<EvaluationResult>;
-  const checklist = Array.isArray(data.checklist) ? data.checklist : [];
-  const passed = checklist.filter((c) => c?.passed).length;
+  const rawChecklist = Array.isArray(data.checklist) ? data.checklist : [];
+
+  // Kompatibel mundur dengan evaluasi lama di IndexedDB sekaligus mendukung catatan bukti baru.
+  const checklist: EvaluationResult["checklist"] = rawChecklist
+    .filter((entry) => entry && typeof entry === "object")
+    .map((entry) => {
+      const rec = entry as unknown as Record<string, unknown>;
+      const rawNote = typeof rec.note === "string" ? rec.note.trim() : "";
+      const rawQuote = typeof rec.quote === "string" ? rec.quote.trim() : "";
+      const rawStatus = typeof rec.status === "string" ? rec.status.trim() : "";
+      const rawTs = typeof rec.timestamp === "string"
+        ? rec.timestamp.replace(/^\[|\]$/g, "").trim()
+        : "";
+      const isManualCheck =
+        /perlu cek manual/i.test(rawStatus) || /^perlu cek manual/i.test(rawNote);
+
+      let note = rawNote;
+      if (rawQuote && !note.includes(rawQuote)) {
+        const tsPrefix = rawTs ? `[${rawTs}] ` : "";
+        note = note ? `${note} (${tsPrefix}"${rawQuote}")` : `Bukti ${tsPrefix}"${rawQuote}"`;
+      }
+      if (isManualCheck && !/^perlu cek manual/i.test(note)) {
+        note = note ? `Perlu Cek Manual: ${note}` : "Perlu Cek Manual: bukti audio kurang jelas atau belum lengkap.";
+      }
+
+      const passed = isManualCheck ? false : Boolean(rec.passed);
+      return {
+        item: String(rec.item ?? ""),
+        passed,
+        ...(rawTs ? { timestamp: rawTs } : {}),
+        ...(note ? { note } : {}),
+      };
+    });
+
+  const passed = checklist.filter((c) => c.passed).length;
 
   const statuses: EvaluationResult["overallStatus"][] = [
     "Sesuai Standar",
@@ -890,6 +966,17 @@ function normalizeEvaluation(raw: unknown, fallbackRole: string): EvaluationResu
     };
   });
 
+  const transcript: EvaluationResult["transcript"] = (
+    Array.isArray(data.transcript) ? data.transcript : []
+  )
+    .filter((entry) => entry && typeof entry === "object")
+    .map((entry) => ({
+      timestamp: String(entry.timestamp ?? "").replace(/^\[|\]$/g, "").trim(),
+      speaker: String(entry.speaker ?? ""),
+      text: String(entry.text ?? ""),
+      ...(typeof entry.flagged === "boolean" ? { flagged: entry.flagged } : {}),
+    }));
+
   return {
     staffName: String(data.staffName || "Staf"),
     role: String(data.role || fallbackRole || "Otomatis"),
@@ -898,7 +985,7 @@ function normalizeEvaluation(raw: unknown, fallbackRole: string): EvaluationResu
     overallStatus,
     summary: String(data.summary || ""),
     kpis,
-    transcript: Array.isArray(data.transcript) ? data.transcript : [],
+    transcript,
     checklist,
     visualNotes: String(data.visualNotes || ""),
     fullExplanation: String(data.fullExplanation || ""),
@@ -1070,11 +1157,11 @@ export async function evaluateRoleplayDirect(
               if (params.signal?.aborted) throw new Error(MSG_CANCELLED);
               const rawText = interaction.output_text?.trim();
               if (!rawText) throw new RetryableError(MSG_EMPTY_RESULT);
-              try {
-                return normalizeEvaluation(JSON.parse(rawText), requestedRole);
-              } catch {
+              const parsed = safeParseJsonObject(rawText);
+              if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
                 throw new RetryableError(MSG_EMPTY_RESULT);
               }
+              return normalizeEvaluation(parsed, requestedRole);
             })(),
             perModelTimeoutMs
           );
