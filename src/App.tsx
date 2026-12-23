@@ -612,7 +612,11 @@ export default function App() {
   }, [activeSession, scripts]);
 
   return (
-    <div className="min-h-screen flex bg-light-background text-light-on-background">
+    <div
+      className={`${
+        activeSession ? "min-h-screen" : "h-screen overflow-hidden"
+      } flex bg-light-background text-light-on-background`}
+    >
       {/* Left Sidebar */}
       <Sidebar
         sessions={sessions}
@@ -633,9 +637,13 @@ export default function App() {
       />
 
       {/* Center Main Chat Area */}
-      <div className="flex-1 min-w-0 min-h-screen flex flex-col">
+      <div
+        className={`flex-1 min-w-0 flex flex-col ${
+          activeSession ? "min-h-screen" : "h-screen overflow-hidden"
+        }`}
+      >
         {/* Slim Sticky Top Header (56px) */}
-        <header className="sticky top-0 z-20 h-14 bg-light-background/95 backdrop-blur-sm border-b border-light-border px-4 sm:px-6 flex items-center justify-between gap-4">
+        <header className="sticky top-0 z-20 h-14 shrink-0 bg-light-background/95 backdrop-blur-sm border-b border-light-border px-4 sm:px-6 flex items-center justify-between gap-4">
           <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
@@ -680,8 +688,14 @@ export default function App() {
           )}
         </header>
 
-        {/* Scrollable Conversation Thread */}
-        <main className="flex-1 w-full max-w-[820px] mx-auto px-4 sm:px-6 py-6 flex flex-col gap-6">
+        {/* Conversation Thread / Fixed Empty State */}
+        <main
+          className={`flex-1 min-h-0 w-full max-w-[820px] mx-auto px-4 sm:px-6 flex flex-col ${
+            activeSession
+              ? "overflow-y-auto py-6 pb-24 gap-6"
+              : "overflow-hidden justify-center py-4 gap-4"
+          }`}
+        >
           {errorBanner && (
             <div
               role="alert"
@@ -722,27 +736,13 @@ export default function App() {
           )}
 
           {!activeSession ? (
-            <div className="flex-1 flex flex-col justify-center py-8 gap-6">
-              <div className="flex flex-col gap-1.5 max-w-xl">
-                <h2 className="font-title text-[22px] leading-[30px] font-semibold tracking-[-0.2px] text-light-on-surface">
+            <div className="flex flex-col justify-center gap-4">
+              <div className="flex flex-col gap-1 max-w-xl">
+                <h2 className="font-title text-[20px] leading-[28px] font-semibold tracking-[-0.2px] text-light-on-surface">
                   Mulai Evaluasi Roleplay Baru
                 </h2>
-                <p className="text-[14px] leading-[22px] text-light-on-surface-muted text-pretty">
-                  {sessions.length === 0 ? (
-                    <>
-                      Selamat datang. Belum ada riwayat evaluasi — silakan unggah
-                      rekaman video atau audio roleplay staf BRI di bawah ini, lalu
-                      tambahkan skrip panduannya melalui tombol Kelola Skrip agar
-                      penilaian sesuai dengan skrip aktif. Anda juga dapat langsung
-                      menempel transkrip percakapan di kolom bawah.
-                    </>
-                  ) : (
-                    <>
-                      Unggah rekaman video atau audio roleplay staf BRI, atau langsung
-                      tempel transkrip percakapan di kolom bawah untuk dinilai otomatis
-                      sesuai skrip aktif.
-                    </>
-                  )}
+                <p className="text-[13px] leading-[20px] text-light-on-surface-muted">
+                  Unggah rekaman video/audio atau tempel transkrip di kolom bawah.
                 </p>
               </div>
 
@@ -761,16 +761,16 @@ export default function App() {
                   const f = e.dataTransfer.files?.[0];
                   if (f) void handleAttachFile(f);
                 }}
-                className={`w-full min-h-[180px] rounded-[12px] border-[1.5px] border-dashed px-6 py-8 flex flex-col items-center justify-center gap-3 text-center transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                className={`w-full min-h-[140px] rounded-[12px] border-[1.5px] border-dashed px-5 py-6 flex flex-col items-center justify-center gap-2.5 text-center transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                   draggingMedia
                     ? "bg-primary-tint border-primary"
                     : "bg-light-surface border-light-border-strong hover:bg-primary-tint hover:border-primary"
                 }`}
               >
-                <span className="w-12 h-12 rounded-full bg-primary-tint text-primary flex items-center justify-center">
-                  <Video className="w-6 h-6" aria-hidden="true" />
+                <span className="w-11 h-11 rounded-full bg-primary-tint text-primary flex items-center justify-center">
+                  <Video className="w-5 h-5" aria-hidden="true" />
                 </span>
-                <div className="flex flex-col gap-1">
+                <div className="flex flex-col gap-0.5">
                   <span className="font-title text-[15px] leading-[22px] font-semibold text-light-on-surface">
                     {attachedFile
                       ? attachedFile.name
@@ -792,7 +792,7 @@ export default function App() {
               </button>
 
               {/* Quiet Context Strip */}
-              <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-[12px] bg-light-surface border border-light-border text-[13px]">
+              <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 rounded-[12px] bg-light-surface border border-light-border text-[13px]">
                 <div className="flex items-center gap-2 text-light-on-surface-muted">
                   <FileText className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
                   <span>
@@ -906,7 +906,7 @@ export default function App() {
         </main>
 
         {/* Sticky Bottom Composer */}
-        <footer className="sticky bottom-0 z-20 bg-light-background/95 backdrop-blur-sm pt-2 pb-4 px-4 sm:px-6">
+        <footer className="sticky bottom-0 z-20 shrink-0 bg-light-background/95 backdrop-blur-sm pt-2 pb-3 px-4 sm:px-6">
           <div className="w-full max-w-[820px] mx-auto flex flex-col gap-1.5">
             {attachedFile && (
               <div className="flex items-center gap-2 pl-2">
