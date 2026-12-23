@@ -45,28 +45,39 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenModal,
 }) => {
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const [menuPos, setMenuPos] = useState<{ top: number; left: number } | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState("");
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
   const editInputRef = useRef<HTMLInputElement | null>(null);
+
+  const closeMenu = () => {
+    setOpenMenuId(null);
+    setMenuPos(null);
+  };
 
   useEffect(() => {
     if (!openMenuId) return;
     const handlePointerDown = (e: MouseEvent) => {
       const target = e.target as HTMLElement | null;
       if (target?.closest("[data-sidebar-menu]")) return;
-      setOpenMenuId(null);
+      closeMenu();
     };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        setOpenMenuId(null);
+        closeMenu();
       }
+    };
+    const handleScroll = () => {
+      closeMenu();
     };
     document.addEventListener("mousedown", handlePointerDown);
     document.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("scroll", handleScroll, true);
     return () => {
       document.removeEventListener("mousedown", handlePointerDown);
       document.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("scroll", handleScroll, true);
     };
   }, [openMenuId]);
 
@@ -170,7 +181,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
               data-sidebar-menu="true"
               onClick={(e) => {
                 e.stopPropagation();
-                setOpenMenuId((prev) => (prev === session.id ? null : session.id));
+                if (openMenuId === session.id) {
+                  closeMenu();
+                  return;
+                }
+                const rect = e.currentTarget.getBoundingClientRect();
+                setMenuPos({
+                  left: rect.right + 8,
+                  top: Math.min(rect.top, window.innerHeight - 160),
+                });
+                setOpenMenuId(session.id);
               }}
               className={`absolute right-1 inline-flex items-center justify-center w-7 h-7 rounded-[8px] transition-opacity duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                 isMenuOpen || isActive
@@ -187,20 +207,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
         )}
 
-        {isMenuOpen && (
+        {isMenuOpen && menuPos && (
           <div
             ref={menuContainerRef}
             role="menu"
             data-sidebar-menu="true"
             onClick={(e) => e.stopPropagation()}
-            className="absolute right-1 top-full mt-1 z-40 min-w-[156px] rounded-[10px] bg-white border border-slate-200 shadow-[0_8px_24px_rgba(15,23,42,0.12)] py-1"
+            style={{ position: "fixed", left: menuPos.left, top: menuPos.top }}
+            className="fixed z-50 min-w-[156px] rounded-[10px] bg-white border border-slate-200 shadow-[0_8px_24px_rgba(15,23,42,0.12)] py-1"
           >
             <button
               type="button"
               role="menuitem"
               onClick={() => {
                 onTogglePinSession(session.id);
-                setOpenMenuId(null);
+                closeMenu();
               }}
               className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-[13px] leading-[18px] text-slate-700 hover:bg-slate-50 transition-colors"
             >
@@ -221,7 +242,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               type="button"
               role="menuitem"
               onClick={() => {
-                setOpenMenuId(null);
+                closeMenu();
                 setEditingId(session.id);
                 setEditingTitle(session.sidebarLabel);
               }}
@@ -235,7 +256,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               type="button"
               role="menuitem"
               onClick={() => {
-                setOpenMenuId(null);
+                closeMenu();
                 onDeleteSession(session.id);
               }}
               className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-[13px] leading-[18px] text-slate-700 hover:bg-red-50 hover:text-red-600 transition-colors group/del"
