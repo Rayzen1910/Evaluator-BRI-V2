@@ -2009,11 +2009,11 @@ export default function App() {
         open={pricingOpen}
         selectedModelName={selectedLockedModel}
         onClose={() => {
+          if (prankModelName) return;
           setPricingOpen(false);
           setRoleDropdownOpen(true);
         }}
         onBuyPlan={(plan) => {
-          setPricingOpen(false);
           setPrankModelName(
             selectedLockedModel ?? plan.highlightedModels[0] ?? plan.name
           );
@@ -2026,10 +2026,11 @@ export default function App() {
           role="dialog"
           aria-modal="true"
           aria-labelledby="prank-modal-title"
-          className="fixed inset-0 z-50 bg-light-on-background/35 backdrop-blur-[2px] flex items-center justify-center p-4"
+          className="fixed inset-0 z-[60] bg-light-on-background/35 backdrop-blur-[2px] flex items-center justify-center p-4"
           onClick={(e) => {
             if (e.target === e.currentTarget) {
               setPrankModelName(null);
+              setPricingOpen(false);
               setSelectedLockedModel(null);
             }
           }}
@@ -2050,6 +2051,7 @@ export default function App() {
               type="button"
               onClick={() => {
                 setPrankModelName(null);
+                setPricingOpen(false);
                 setSelectedLockedModel(null);
               }}
               className="w-full px-4 py-2.5 rounded-[10px] bg-primary text-on-primary text-[14px] leading-[20px] font-medium hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
