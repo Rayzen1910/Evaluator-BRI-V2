@@ -382,6 +382,34 @@ export default function App() {
     setAttachedDuration(undefined);
   };
 
+  const handleTogglePinSession = (id: string) => {
+    setSessions((prev) =>
+      prev.map((s) => (s.id === id ? { ...s, pinned: !s.pinned } : s))
+    );
+  };
+
+  const handleRenameSession = (id: string, newTitle: string) => {
+    const trimmed = newTitle.trim();
+    if (!trimmed) return;
+    setSessions((prev) =>
+      prev.map((s) =>
+        s.id === id ? { ...s, sidebarLabel: trimmed, headerTitle: trimmed } : s
+      )
+    );
+  };
+
+  const handleDeleteSession = (id: string) => {
+    const remaining = sessions.filter((s) => s.id !== id);
+    if (activeSessionId === id) {
+      const idx = sessions.findIndex((s) => s.id === id);
+      const fallback = remaining[idx] ?? remaining[idx - 1] ?? null;
+      setActiveSessionId(fallback ? fallback.id : null);
+      setErrorBanner(null);
+      setNoticeBanner(null);
+    }
+    setSessions(remaining);
+  };
+
   const handleSubmit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     const trimmed = composerText.trim();
@@ -702,6 +730,9 @@ export default function App() {
           setActiveSessionId(id);
           setErrorBanner(null);
         }}
+        onTogglePinSession={handleTogglePinSession}
+        onRenameSession={handleRenameSession}
+        onDeleteSession={handleDeleteSession}
         onOpenModal={(tab) => {
           setModalTab(tab);
           setModalOpen(true);

@@ -49,6 +49,7 @@ export interface EvaluationSession {
   sidebarLabel: string;
   headerTitle: string;
   createdAt: number;
+  pinned?: boolean;
   attachmentName?: string;
   attachmentDuration?: string;
   attachmentKind?: "video" | "audio" | "text";
