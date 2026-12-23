@@ -129,10 +129,17 @@
 @layer base {
   html,
   body {
+    height: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
     background-color: var(--bg-app);
     color: var(--text-primary);
     font-family: var(--font-body);
     transition: background-color 180ms ease, color 180ms ease;
+  }
+
+  #root {
+    height: 100%;
   }
 
   button:not(:disabled),

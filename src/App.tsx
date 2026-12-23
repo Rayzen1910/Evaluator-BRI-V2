@@ -248,6 +248,7 @@ export default function App() {
   const [cardWaCopied, setCardWaCopied] = useState(false);
 
   const mediaInputRef = useRef<HTMLInputElement | null>(null);
+  const mainRef = useRef<HTMLElement | null>(null);
   const threadEndRef = useRef<HTMLDivElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const activeRunIdRef = useRef(0);
@@ -490,27 +491,60 @@ export default function App() {
     };
   }, [submitting, settings.keepScreenAwake]);
 
-  // Android Chrome resizes the visual viewport when its virtual keyboard opens.
-  // Keep the app's flex column tied to that viewport without adding a second
-  // keyboard offset to the sticky composer.
+  // Tie the app shell height and top offset to the live visual viewport so the
+  // composer stays pinned right above the mobile virtual keyboard without
+  // scrolling the whole document.
   useEffect(() => {
+    const root = document.documentElement;
     const visualViewport = window.visualViewport;
-    if (!visualViewport) return;
+    let rafId: number | null = null;
+    let lastHeight = 0;
 
-    const syncViewportHeight = () => {
-      document.documentElement.style.setProperty(
-        "--app-viewport-height",
-        `${Math.round(visualViewport.height)}px`
-      );
+    const applyViewportMetrics = () => {
+      rafId = null;
+      const height = Math.round(visualViewport ? visualViewport.height : window.innerHeight);
+      const offsetTop = visualViewport
+        ? Math.max(0, Math.round(visualViewport.offsetTop))
+        : 0;
+
+      root.style.setProperty("--app-viewport-height", `${height}px`);
+      root.style.setProperty("--app-viewport-offset-top", `${offsetTop}px`);
+
+      // When the viewport shrinks (e.g. mobile keyboard opens), keep the latest
+      // messages visible only if the user was already near the bottom.
+      const mainEl = mainRef.current;
+      if (mainEl && lastHeight > 0 && height < lastHeight) {
+        const distanceFromBottom = mainEl.scrollHeight - mainEl.scrollTop - mainEl.clientHeight;
+        if (distanceFromBottom < 140) {
+          threadEndRef.current?.scrollIntoView({ behavior: "auto", block: "end" });
+        }
+      }
+      lastHeight = height;
     };
 
-    syncViewportHeight();
-    visualViewport.addEventListener("resize", syncViewportHeight);
-    visualViewport.addEventListener("scroll", syncViewportHeight);
+    const scheduleSync = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(applyViewportMetrics);
+    };
+
+    applyViewportMetrics();
+    window.addEventListener("resize", scheduleSync);
+    if (visualViewport) {
+      visualViewport.addEventListener("resize", scheduleSync);
+      visualViewport.addEventListener("scroll", scheduleSync);
+    }
+
     return () => {
-      visualViewport.removeEventListener("resize", syncViewportHeight);
-      visualViewport.removeEventListener("scroll", syncViewportHeight);
-      document.documentElement.style.removeProperty("--app-viewport-height");
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
+      window.removeEventListener("resize", scheduleSync);
+      if (visualViewport) {
+        visualViewport.removeEventListener("resize", scheduleSync);
+        visualViewport.removeEventListener("scroll", scheduleSync);
+      }
+      root.style.removeProperty("--app-viewport-height");
+      root.style.removeProperty("--app-viewport-offset-top");
     };
   }, []);
 
@@ -1000,10 +1034,11 @@ export default function App() {
 
   return (
     <div
-      className={`${
-        activeSession ? "min-h-[100dvh]" : "h-[100dvh] overflow-hidden"
-      } flex bg-[var(--bg-app)] text-[var(--text-primary)] transition-colors duration-200`}
-      style={{ minHeight: "var(--app-viewport-height, 100dvh)" }}
+      className="fixed inset-x-0 top-0 h-[100dvh] overflow-hidden flex bg-[var(--bg-app)] text-[var(--text-primary)] transition-colors duration-200"
+      style={{
+        height: "var(--app-viewport-height, 100dvh)",
+        top: "var(--app-viewport-offset-top, 0px)",
+      }}
     >
       {/* Left Sidebar */}
       <Sidebar
@@ -1029,14 +1064,9 @@ export default function App() {
       />
 
       {/* Center Main Chat Area */}
-      <div
-        className={`flex-1 min-w-0 flex flex-col ${
-          activeSession ? "min-h-[100dvh]" : "h-[100dvh] overflow-hidden"
-        }`}
-        style={{ minHeight: "var(--app-viewport-height, 100dvh)" }}
-      >
-        {/* Slim Sticky Top Header (56px) */}
-        <header className="sticky top-0 z-20 h-14 shrink-0 bg-[var(--bg-app)]/95 backdrop-blur-sm border-b border-[var(--border-subtle)] px-4 sm:px-6 flex items-center justify-between gap-4 transition-colors duration-200">
+      <div className="flex-1 min-w-0 min-h-0 h-full flex flex-col overflow-hidden">
+        {/* Slim Top Header (56px) */}
+        <header className="z-20 h-14 shrink-0 bg-[var(--bg-app)]/95 backdrop-blur-sm border-b border-[var(--border-subtle)] px-4 sm:px-6 flex items-center justify-between gap-4 transition-colors duration-200">
           <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
@@ -1083,9 +1113,10 @@ export default function App() {
 
         {/* Conversation Thread / Fixed Empty State */}
         <main
+          ref={mainRef}
           className={`flex-1 min-h-0 w-full max-w-[820px] mx-auto px-4 sm:px-6 flex flex-col ${
             activeSession
-              ? "overflow-y-auto py-6 pb-24 gap-6"
+              ? "overflow-y-auto py-6 pb-6 gap-6"
               : "overflow-hidden justify-center py-4 gap-4"
           }`}
         >
@@ -1381,8 +1412,8 @@ export default function App() {
           <div ref={threadEndRef} />
         </main>
 
-        {/* Sticky Bottom Composer */}
-        <footer className="sticky bottom-0 z-20 shrink-0 bg-[var(--bg-app)]/95 backdrop-blur-sm pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] px-4 sm:px-6 transition-colors duration-200">
+        {/* Bottom Composer */}
+        <footer className="z-20 shrink-0 bg-[var(--bg-app)]/95 backdrop-blur-sm pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] px-4 sm:px-6 transition-colors duration-200">
           <div className="w-full max-w-[820px] mx-auto flex flex-col gap-1.5">
             {attachedFile && (
               <div className="flex items-center gap-2 pl-2">
@@ -1469,6 +1500,17 @@ export default function App() {
                 rows={1}
                 value={composerText}
                 onChange={(e) => setComposerText(e.target.value)}
+                onFocus={() => {
+                  const mainEl = mainRef.current;
+                  if (!mainEl) return;
+                  const distanceFromBottom =
+                    mainEl.scrollHeight - mainEl.scrollTop - mainEl.clientHeight;
+                  if (distanceFromBottom < 140) {
+                    window.requestAnimationFrame(() => {
+                      threadEndRef.current?.scrollIntoView({ behavior: "auto", block: "end" });
+                    });
+                  }
+                }}
                 onKeyDown={(e) => {
                   const shortcut = settings.sendShortcut ?? "enter";
                   if (shortcut === "ctrl_enter") {
