@@ -103,8 +103,15 @@ async function extractDocxText(file: File): Promise<string> {
   return text;
 }
 
+const MAX_SPREADSHEET_BYTES = 15 * 1024 * 1024;
+
 async function extractSpreadsheetText(file: File, ext: string): Promise<string> {
   const label = ext === ".csv" ? "CSV" : "Excel";
+  if (file.size > MAX_SPREADSHEET_BYTES) {
+    throw new Error(
+      `Ukuran file ${label} terlalu besar (maksimal 15 MB). Coba kecilkan atau bagi file terlebih dahulu.`
+    );
+  }
   let workbook: XLSX.WorkBook;
   try {
     const arrayBuffer = await file.arrayBuffer();

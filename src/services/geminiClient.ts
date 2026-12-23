@@ -1684,7 +1684,8 @@ async function testSingleApiKey(
     const headers: Record<string, string> = {};
 
     if (provider === "gemini") {
-      url = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`;
+      url = "https://generativelanguage.googleapis.com/v1beta/models";
+      headers["x-goog-api-key"] = key;
     } else if (provider === "openrouter") {
       url = "https://openrouter.ai/api/v1/auth/key";
       headers.Authorization = `Bearer ${key}`;
