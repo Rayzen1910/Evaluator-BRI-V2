@@ -47,6 +47,7 @@ import { EvaluationCard } from "./components/EvaluationCard";
 import { RichTextWithTimestamps } from "./components/RichTextWithTimestamps";
 import { ScriptsAndSettingsModal } from "./components/ScriptsAndSettingsModal";
 import { GeminiCheckModal } from "./components/GeminiCheckModal";
+import { PricingModal } from "./components/PricingModal";
 import {
   evaluateRoleplayDirect,
   followUpDirect,
@@ -195,6 +196,8 @@ export default function App() {
   const [selectedRole] = useState<RoleOption>("Otomatis");
   const [roleDropdownOpen, setRoleDropdownOpen] = useState(false);
   const [prankModelName, setPrankModelName] = useState<string | null>(null);
+  const [pricingOpen, setPricingOpen] = useState(false);
+  const [selectedLockedModel, setSelectedLockedModel] = useState<string | null>(null);
   const [attachedFile, setAttachedFile] = useState<File | null>(null);
   const [attachedDuration, setAttachedDuration] = useState<string | undefined>(undefined);
   const [draggingMedia, setDraggingMedia] = useState(false);
@@ -300,6 +303,7 @@ export default function App() {
       modalOpen ||
       mobileMenuOpen ||
       geminiCheckOpen ||
+      pricingOpen ||
       Boolean(prankModelName) ||
       e.touches.length !== 1 ||
       isMobileKeyboardOpen()
@@ -1853,7 +1857,8 @@ export default function App() {
                           aria-selected="false"
                           onClick={() => {
                             setRoleDropdownOpen(false);
-                            setPrankModelName(modelName);
+                            setSelectedLockedModel(modelName);
+                            setPricingOpen(true);
                           }}
                           className="w-full px-3 py-2 text-left flex items-center justify-between gap-2 text-[13px] leading-[18px] text-light-on-surface-muted hover:bg-light-surface-subtle hover:text-light-on-surface transition-colors"
                         >
@@ -1999,6 +2004,22 @@ export default function App() {
         onClose={() => setGeminiCheckOpen(false)}
       />
 
+      {/* Subscription Plan Selection Page (UI Gimmick) */}
+      <PricingModal
+        open={pricingOpen}
+        selectedModelName={selectedLockedModel}
+        onClose={() => {
+          setPricingOpen(false);
+          setRoleDropdownOpen(true);
+        }}
+        onBuyPlan={(plan) => {
+          setPricingOpen(false);
+          setPrankModelName(
+            selectedLockedModel ?? plan.highlightedModels[0] ?? plan.name
+          );
+        }}
+      />
+
       {/* Playful Auto Model Prank Modal */}
       {prankModelName && (
         <div
@@ -2007,7 +2028,10 @@ export default function App() {
           aria-labelledby="prank-modal-title"
           className="fixed inset-0 z-50 bg-light-on-background/35 backdrop-blur-[2px] flex items-center justify-center p-4"
           onClick={(e) => {
-            if (e.target === e.currentTarget) setPrankModelName(null);
+            if (e.target === e.currentTarget) {
+              setPrankModelName(null);
+              setSelectedLockedModel(null);
+            }
           }}
         >
           <section className="w-full max-w-[400px] bg-light-surface border border-light-border rounded-[16px] shadow-[0_20px_50px_rgba(15,23,42,0.18)] p-6 flex flex-col gap-4">
@@ -2024,7 +2048,10 @@ export default function App() {
             </p>
             <button
               type="button"
-              onClick={() => setPrankModelName(null)}
+              onClick={() => {
+                setPrankModelName(null);
+                setSelectedLockedModel(null);
+              }}
               className="w-full px-4 py-2.5 rounded-[10px] bg-primary text-on-primary text-[14px] leading-[20px] font-medium hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
             >
               Oke, Tetap Pakai Auto
