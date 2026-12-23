@@ -80,6 +80,8 @@ export interface AppSettings {
   unitName: string;
   slaLimit: string;
   includeTimestampsInWa: boolean;
+  sendShortcut?: "enter" | "ctrl_enter";
+  theme?: "light" | "dark";
 }
 
 export interface HealthStatus {

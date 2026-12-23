@@ -2,11 +2,14 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   CloudUpload,
+  Database,
   Eye,
   EyeOff,
   FileText,
+  KeyRound,
   Loader2,
   RefreshCw,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   X,
@@ -14,11 +17,14 @@ import {
 import { AppSettings, HealthStatus, ScriptFile } from "../types";
 import { formatBytes } from "../utils/formatters";
 import { extractScriptText } from "../utils/scriptExtractor";
+import { loadStoredSessions } from "../services/storage";
 import {
   normalizeApiKeys,
   testAllApiKeys,
   type KeyTestResult,
 } from "../services/geminiClient";
+
+type SettingsCategory = "umum" | "skrip" | "kunci" | "data";
 
 function maskApiKey(key: string): string {
   const trimmed = key.trim();
@@ -71,8 +77,6 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
   activeTab,
   scripts,
   settings,
-  health,
-  checkingHealth,
   onTabChange,
   onClose,
   onAddScripts,
@@ -81,10 +85,15 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
   onClearAllScripts,
   onUpdateSettings,
   onClearHistory,
-  onCheckHealth,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
+
+  const [category, setCategory] = useState<SettingsCategory>(
+    activeTab === "skrip" ? "skrip" : "umum"
+  );
+  const [historyCount, setHistoryCount] = useState<number>(0);
+
   const [dragging, setDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -119,6 +128,22 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
   const totalSavedKeys =
     geminiKeys.length + openRouterKeys.length + freeAiKeys.length;
   const activeKeyTestCount = keyTestResults.filter((item) => item.ok).length;
+  const activeScriptCount = scripts.filter((s) => s.active).length;
+
+  const currentTheme = settings.theme ?? "light";
+  const currentShortcut = settings.sendShortcut ?? "enter";
+
+  const handleSelectCategory = (next: SettingsCategory) => {
+    setPreviewScript(null);
+    setConfirmClearScripts(false);
+    setConfirmClearHistory(false);
+    setCategory(next);
+    if (next === "skrip") {
+      onTabChange("skrip");
+    } else if (activeTab !== "pengaturan") {
+      onTabChange("pengaturan");
+    }
+  };
 
   const handleTestAllKeys = async () => {
     if (testingKeys || totalSavedKeys === 0) return;
@@ -221,20 +246,27 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
 
   useEffect(() => {
     if (open) {
+      setCategory(activeTab === "skrip" ? "skrip" : "umum");
       setGeminiDraft("");
       setOpenRouterDraft("");
       setFreeAiDraft("");
       setGeminiNotice(null);
       setOpenRouterNotice(null);
       setFreeAiNotice(null);
+      setConfirmClearScripts(false);
+      setConfirmClearHistory(false);
+      void loadStoredSessions()
+        .then((items) => setHistoryCount(Array.isArray(items) ? items.length : 0))
+        .catch(() => setHistoryCount(0));
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
   useEffect(() => {
     if (open && bodyRef.current) {
       bodyRef.current.scrollTop = 0;
     }
-  }, [open, activeTab]);
+  }, [open, category]);
 
   if (!open) return null;
 
@@ -255,7 +287,7 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
     const seenKeys = new Set(
       scripts
         .filter((s) => s.active)
-        .map((s) => duplicateKey(s.name, s.sizeLabel)),
+        .map((s) => duplicateKey(s.name, s.sizeLabel))
     );
 
     for (const file of files) {
@@ -292,7 +324,7 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
     }
     if (skippedDuplicates > 0) {
       setDuplicateNotice(
-        `${skippedDuplicates} file dilewati karena sudah ada di daftar.`,
+        `${skippedDuplicates} file dilewati karena sudah ada di daftar.`
       );
     }
     setUploading(false);
@@ -306,12 +338,48 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
     }
   };
 
+  const navItems: Array<{
+    id: SettingsCategory;
+    label: string;
+    icon: React.ReactNode;
+    badge?: number;
+  }> = [
+    {
+      id: "umum",
+      label: "Umum",
+      icon: <SlidersHorizontal className="w-[17px] h-[17px] shrink-0" aria-hidden="true" />,
+    },
+    {
+      id: "skrip",
+      label: "Skrip Aktif",
+      icon: <FileText className="w-[17px] h-[17px] shrink-0" aria-hidden="true" />,
+      badge: scripts.length,
+    },
+    {
+      id: "kunci",
+      label: "Kunci & Koneksi",
+      icon: <KeyRound className="w-[17px] h-[17px] shrink-0" aria-hidden="true" />,
+    },
+    {
+      id: "data",
+      label: "Data & Riwayat",
+      icon: <Database className="w-[17px] h-[17px] shrink-0" aria-hidden="true" />,
+    },
+  ];
+
+  const categoryTitle: Record<SettingsCategory, string> = {
+    umum: "Umum",
+    skrip: "Skrip Aktif",
+    kunci: "Kunci & Koneksi",
+    data: "Data & Riwayat",
+  };
+
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-labelledby="modal-title"
-      className="fixed inset-0 z-50 bg-light-on-background/35 backdrop-blur-[2px] flex items-center justify-center p-4 sm:p-6"
+      className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-6"
       onClick={(e) => {
         if (e.target === e.currentTarget) {
           setPreviewScript(null);
@@ -319,14 +387,14 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
         }
       }}
     >
-      <section className="w-full max-w-[680px] max-h-[90vh] bg-light-surface border border-light-border rounded-[16px] shadow-[0_20px_50px_rgba(15,23,42,0.18)] overflow-hidden flex flex-col">
+      <section className="w-full max-w-4xl h-[90vh] sm:h-[600px] max-h-[90vh] bg-[var(--bg-surface,theme(colors.light-surface))] border border-[var(--border-subtle,theme(colors.light-border))] rounded-[16px] shadow-[0_20px_50px_rgba(15,23,42,0.20)] overflow-hidden flex flex-col">
         {/* Modal Header */}
-        <header className="px-6 pt-6 pb-3 flex items-center justify-between gap-3 shrink-0">
+        <header className="px-5 sm:px-6 py-4 border-b border-[var(--border-subtle,theme(colors.light-border))] flex items-center justify-between gap-3 shrink-0 bg-[var(--bg-surface,theme(colors.light-surface))]">
           <h1
             id="modal-title"
-            className="font-title text-[16px] leading-[24px] font-semibold tracking-[-0.15px] text-light-on-surface"
+            className="font-title text-[16px] leading-[24px] font-semibold tracking-[-0.15px] text-[var(--text-primary,theme(colors.light-on-surface))]"
           >
-            Skrip &amp; Pengaturan
+            Pengaturan &amp; Skrip
           </h1>
           <button
             type="button"
@@ -335,831 +403,177 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
               onClose();
             }}
             aria-label="Tutup jendela"
-            className="inline-flex items-center justify-center w-8 h-8 rounded-[10px] text-light-on-surface-muted hover:bg-light-surface-subtle hover:text-light-on-surface transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            className="inline-flex items-center justify-center w-8 h-8 rounded-[10px] text-[var(--text-secondary,theme(colors.light-on-surface-muted))] hover:bg-[var(--bg-surface-muted,theme(colors.light-surface-subtle))] hover:text-[var(--text-primary,theme(colors.light-on-surface))] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
           >
             <X className="w-5 h-5" />
           </button>
         </header>
 
-        {/* 2-Tab Segmented Bar */}
-        <div className="px-6 pb-4 border-b border-light-border shrink-0">
-          <div
-            role="tablist"
-            aria-label="Menu skrip dan pengaturan"
-            className="inline-flex p-1 rounded-[10px] bg-light-background border border-light-border gap-1"
+        {/* 2-Column Body */}
+        <div className="flex-1 min-h-0 flex flex-col sm:flex-row">
+          {/* Left Category Sidebar */}
+          <nav
+            aria-label="Kategori pengaturan"
+            className="sm:w-[220px] shrink-0 bg-[var(--bg-sidebar,theme(colors.light-surface-subtle))] border-b sm:border-b-0 sm:border-r border-[var(--border-subtle,theme(colors.light-border))] p-2 sm:p-3 flex sm:flex-col gap-1 overflow-x-auto sm:overflow-y-auto"
           >
-            <button
-              role="tab"
-              type="button"
-              aria-selected={activeTab === "skrip"}
-              onClick={() => {
-                setPreviewScript(null);
-                onTabChange("skrip");
-              }}
-              className={`px-4 py-1.5 rounded-[6px] text-[14px] leading-[20px] font-medium transition-colors duration-150 whitespace-nowrap ${
-                activeTab === "skrip"
-                  ? "bg-light-surface text-primary shadow-[0_1px_2px_rgba(15,23,42,0.06)]"
-                  : "text-light-on-surface-muted hover:text-light-on-surface"
-              }`}
-            >
-              Skrip Aktif
-            </button>
-
-            <button
-              role="tab"
-              type="button"
-              aria-selected={activeTab === "pengaturan"}
-              onClick={() => {
-                setPreviewScript(null);
-                onTabChange("pengaturan");
-              }}
-              className={`px-4 py-1.5 rounded-[6px] text-[14px] leading-[20px] font-medium transition-colors duration-150 whitespace-nowrap ${
-                activeTab === "pengaturan"
-                  ? "bg-light-surface text-primary shadow-[0_1px_2px_rgba(15,23,42,0.06)]"
-                  : "text-light-on-surface-muted hover:text-light-on-surface"
-              }`}
-            >
-              Pengaturan
-            </button>
-          </div>
-        </div>
-
-        {/* Scrollable Content */}
-        <div ref={bodyRef} className="flex-1 overflow-y-auto px-6 py-4">
-          {activeTab === "skrip" ? (
-            previewScript ? (
-              <div className="flex flex-col gap-3">
-                <div className="flex items-center justify-between gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setPreviewScript(null)}
-                    className="inline-flex items-center gap-1.5 text-[13px] font-medium text-primary hover:underline"
-                  >
-                    <ArrowLeft className="w-4 h-4" />
-                    <span>Kembali ke daftar file</span>
-                  </button>
-                  <span className="text-[12px] text-light-on-surface-muted tabular-nums">
-                    {previewScript.sizeLabel}
-                  </span>
-                </div>
-                <div className="bg-light-surface-subtle border border-light-border rounded-[12px] p-4">
-                  <h2 className="font-title text-[15px] font-semibold text-light-on-surface mb-2 break-words">
-                    {previewScript.name}
-                  </h2>
-                  <pre className="whitespace-pre-wrap break-words font-body text-[13px] leading-[21px] text-light-on-surface-muted max-h-[360px] overflow-y-auto">
-                    {previewScript.content}
-                  </pre>
-                </div>
-              </div>
-            ) : (
-              <div className="flex flex-col gap-4">
-                <p className="text-[14px] leading-[22px] text-light-on-surface-muted text-pretty">
-                  Masukkan semua panduan atau skrip roleplay sekaligus di sini. Sistem akan
-                  otomatis membaca dan menyesuaikannya dengan isi video.
-                </p>
-
-                {/* Single Unified Drag-and-Drop Zone */}
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  multiple
-                  accept=".pdf,.docx,.xlsx,.xls,.csv,.txt,.md"
-                  className="hidden"
-                  onChange={(e) => {
-                    if (e.target.files?.length) {
-                      void processFiles(e.target.files);
-                      e.target.value = "";
-                    }
-                  }}
-                />
+            {navItems.map((item) => {
+              const isSelected = category === item.id;
+              return (
                 <button
+                  key={item.id}
                   type="button"
-                  disabled={uploading}
-                  onClick={() => fileInputRef.current?.click()}
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    setDragging(true);
-                  }}
-                  onDragLeave={() => setDragging(false)}
-                  onDrop={handleDrop}
-                  className={`w-full min-h-[150px] rounded-[12px] border-[1.5px] border-dashed px-6 py-4 flex flex-col items-center justify-center gap-2 text-center transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
-                    dragging
-                      ? "bg-primary-tint border-primary"
-                      : "bg-light-surface-subtle border-light-border-strong hover:bg-primary-tint hover:border-primary"
-                  } ${uploading ? "opacity-75 cursor-wait" : ""}`}
+                  aria-current={isSelected ? "page" : undefined}
+                  onClick={() => handleSelectCategory(item.id)}
+                  className={`flex items-center justify-between gap-2 px-3 py-2.5 rounded-[10px] text-[13.5px] leading-[20px] font-medium transition-colors duration-150 whitespace-nowrap shrink-0 sm:w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                    isSelected
+                      ? "bg-primary-tint text-on-primary-tint"
+                      : "text-[var(--text-secondary,theme(colors.light-on-surface-muted))] hover:bg-[var(--bg-surface-muted,theme(colors.light-border))]/60 hover:text-[var(--text-primary,theme(colors.light-on-surface))]"
+                  }`}
                 >
-                  <span className="w-10 h-10 rounded-full bg-primary-tint text-primary flex items-center justify-center">
-                    {uploading ? (
-                      <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
-                    ) : (
-                      <CloudUpload className="w-5 h-5" aria-hidden="true" />
-                    )}
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    {item.icon}
+                    <span>{item.label}</span>
                   </span>
-                  <div className="flex flex-col gap-0.5">
-                    <span className="font-title text-[15px] leading-[22px] font-semibold text-light-on-surface">
-                      {uploading
-                        ? "Membaca isi file skrip..."
-                        : "Tarik & letakkan file skrip ke sini"}
+                  {typeof item.badge === "number" && (
+                    <span
+                      className={`inline-flex items-center justify-center min-w-[20px] px-1.5 py-0.5 rounded-full text-[11px] leading-[14px] font-semibold tabular-nums ${
+                        isSelected
+                          ? "bg-primary text-on-primary"
+                          : "bg-[var(--bg-surface-muted,theme(colors.light-border))] text-[var(--text-secondary,theme(colors.light-on-surface-muted))]"
+                      }`}
+                    >
+                      {item.badge}
                     </span>
-                    <span className="text-[14px] leading-[22px] text-light-on-surface-muted">
-                      atau <span className="text-primary font-medium">klik untuk memilih</span> dari komputer
-                    </span>
-                    <span className="text-[12px] leading-[16px] font-medium text-light-on-surface-muted">
-                      Mendukung .pdf, .docx, .xlsx, .csv, atau .txt — bisa unggah banyak file sekaligus
-                    </span>
-                  </div>
-                </button>
-
-                {duplicateNotice && (
-                  <div
-                    role="status"
-                    className="px-3 py-2 rounded-[10px] bg-warning-tint border border-warning/20 text-on-warning-tint text-[13px] leading-[18px]"
-                  >
-                    {duplicateNotice}
-                  </div>
-                )}
-
-                {uploadError && (
-                  <div
-                    role="alert"
-                    className="px-3 py-2 rounded-[10px] bg-danger-tint border border-danger/20 text-on-danger-tint text-[13px] leading-[18px]"
-                  >
-                    {uploadError}
-                  </div>
-                )}
-
-                {/* Active Files Section */}
-                <div className="flex flex-col gap-2">
-                  <div className="flex items-center justify-between gap-3">
-                    <h2 className="font-title text-[15px] leading-[22px] font-semibold text-light-on-surface tabular-nums">
-                      File Aktif ({scripts.filter((s) => s.active).length})
-                    </h2>
-                    {scripts.length > 0 && (
-                      <div className="flex items-center gap-2">
-                        {confirmClearScripts ? (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmClearScripts(false)}
-                              className="text-[12px] font-medium text-light-on-surface-muted hover:text-light-on-surface"
-                            >
-                              Batal
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                onClearAllScripts();
-                                setConfirmClearScripts(false);
-                              }}
-                              className="text-[12px] font-semibold text-danger hover:underline"
-                            >
-                              Yakin Hapus?
-                            </button>
-                          </>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => setConfirmClearScripts(true)}
-                            className="text-[12px] leading-[16px] font-medium text-light-on-surface-muted hover:text-danger transition-colors"
-                          >
-                            Hapus Semua
-                          </button>
-                        )}
-                      </div>
-                    )}
-                  </div>
-
-                  {scripts.length === 0 ? (
-                    <div className="border border-light-border rounded-[12px] bg-light-surface-subtle px-4 py-6 text-center text-[13px] text-light-on-surface-muted">
-                      Belum ada file skrip. Unggah panduan roleplay BRI untuk evaluasi lebih akurat.
-                    </div>
-                  ) : (
-                    <ul className="border border-light-border rounded-[12px] divide-y divide-light-border bg-light-surface overflow-hidden">
-                      {scripts.map((file) => (
-                        <li
-                          key={file.id}
-                          className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-light-surface-subtle transition-colors duration-150"
-                        >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <FileText
-                              className={`w-[18px] h-[18px] shrink-0 ${
-                                file.active ? "text-primary" : "text-light-on-surface-muted"
-                              }`}
-                              aria-hidden="true"
-                            />
-                            <div className="flex items-center gap-2 min-w-0">
-                              <span
-                                className={`text-[14px] leading-[20px] font-medium truncate ${
-                                  file.active
-                                    ? "text-light-on-surface"
-                                    : "text-light-on-surface-muted line-through"
-                                }`}
-                              >
-                                {file.name}
-                              </span>
-                              <span className="text-[12px] leading-[16px] font-medium text-light-on-surface-muted shrink-0 tabular-nums">
-                                {file.sizeLabel}
-                              </span>
-                            </div>
-                          </div>
-
-                          <div className="flex items-center gap-3 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => onToggleScriptActive(file.id)}
-                              title={file.active ? "Klik untuk nonaktifkan" : "Klik untuk aktifkan"}
-                              className={`inline-flex items-center gap-1.5 text-[12px] leading-[16px] font-medium transition-colors whitespace-nowrap ${
-                                file.active
-                                  ? "text-on-whatsapp-tint"
-                                  : "text-light-on-surface-muted"
-                              }`}
-                            >
-                              <span
-                                className={`w-2 h-2 rounded-full ${
-                                  file.active ? "bg-whatsapp" : "bg-light-border-strong"
-                                }`}
-                                aria-hidden="true"
-                              />
-                              <span>{file.active ? "Aktif" : "Nonaktif"}</span>
-                            </button>
-
-                            <div className="flex items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() => setPreviewScript(file)}
-                                aria-label={`Lihat ${file.name}`}
-                                title="Lihat"
-                                className="inline-flex items-center justify-center w-8 h-8 rounded-[10px] text-light-on-surface-muted hover:bg-light-background hover:text-light-on-surface transition-colors"
-                              >
-                                <Eye className="w-[18px] h-[18px]" aria-hidden="true" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => onDeleteScript(file.id)}
-                                aria-label={`Hapus ${file.name}`}
-                                title="Hapus"
-                                className="inline-flex items-center justify-center w-8 h-8 rounded-[10px] text-light-on-surface-muted hover:bg-danger-tint hover:text-danger transition-colors"
-                              >
-                                <Trash2 className="w-[18px] h-[18px]" aria-hidden="true" />
-                              </button>
-                            </div>
-                          </div>
-                        </li>
-                      ))}
-                    </ul>
                   )}
-                </div>
-              </div>
-            )
-          ) : (
-            <div className="flex flex-col gap-5">
-              {/* 1. Section: Kunci Gemini per pengguna (disimpan hanya di browser ini) */}
-              <div className="flex flex-col gap-2">
-                <div className="flex items-center justify-between gap-3">
-                  <label
-                    htmlFor="gemini-api-key"
-                    className="font-title text-[15px] leading-[22px] font-semibold text-light-on-surface"
-                  >
-                    Kunci Gemini
-                  </label>
-                  <span
-                    role="status"
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[12px] leading-[14px] font-semibold tabular-nums ${
-                      geminiKeys.length > 0
-                        ? "bg-whatsapp-tint text-on-whatsapp-tint"
-                        : "bg-warning-tint text-on-warning-tint"
-                    }`}
-                  >
-                    <span
-                      className={`w-1.5 h-1.5 rounded-full ${
-                        geminiKeys.length > 0 ? "bg-whatsapp" : "bg-warning"
-                      }`}
-                      aria-hidden="true"
-                    />
-                    <span>
-                      {geminiKeys.length > 0
-                        ? `${geminiKeys.length} Kunci Aktif`
-                        : "Belum Diisi"}
-                    </span>
-                  </span>
-                </div>
+                </button>
+              );
+            })}
+          </nav>
 
-                {geminiKeys.length > 0 && (
-                  <ul className="flex flex-col gap-1.5">
-                    {geminiKeys.map((key) => (
-                      <li
-                        key={key}
-                        className="flex items-center justify-between gap-2 pl-3 pr-1.5 py-1.5 rounded-[8px] bg-light-surface-subtle border border-light-border text-[12px] leading-[16px] text-light-on-surface"
-                      >
-                        <span className="font-mono tabular-nums truncate">
-                          {maskApiKey(key)}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            saveGeminiKeys(geminiKeys.filter((k) => k !== key));
-                            setGeminiNotice(null);
-                          }}
-                          aria-label={`Hapus kunci ${maskApiKey(key)}`}
-                          title="Hapus kunci"
-                          className="inline-flex items-center justify-center w-7 h-7 rounded-[6px] text-light-on-surface-muted hover:bg-danger-tint hover:text-danger transition-colors shrink-0"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
+          {/* Right Scrollable Panel */}
+          <div
+            ref={bodyRef}
+            className="flex-1 min-w-0 overflow-y-auto px-5 sm:px-6 py-5 bg-[var(--bg-surface,theme(colors.light-surface))]"
+          >
+            <h2 className="font-title text-[16px] leading-[24px] font-semibold text-[var(--text-primary,theme(colors.light-on-surface))] mb-4">
+              {categoryTitle[category]}
+            </h2>
 
-                <div className="flex items-start gap-2">
-                  <div className="relative flex-1 min-w-0">
-                    <textarea
-                      id="gemini-api-key"
-                      rows={2}
-                      value={geminiDraft}
-                      onChange={(e) => {
-                        setGeminiDraft(e.target.value);
-                        if (geminiNotice) setGeminiNotice(null);
-                      }}
-                      onPaste={(e) => {
-                        const pasted = e.clipboardData.getData("text");
-                        if (/[\s,;]/.test(pasted.trim())) {
-                          e.preventDefault();
-                          handleAddGeminiKeys(pasted);
-                        }
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && !e.shiftKey) {
-                          e.preventDefault();
-                          handleAddGeminiKeys(e.currentTarget.value);
-                        }
-                      }}
-                      placeholder="Tempel satu atau banyak kunci (baris baru, koma, titik koma, atau spasi)"
-                      autoComplete="off"
-                      spellCheck={false}
-                      style={
-                        showGeminiKey
-                          ? undefined
-                          : ({ WebkitTextSecurity: "disc" } as React.CSSProperties)
-                      }
-                      className="w-full px-3.5 py-2 pr-10 rounded-[10px] bg-light-surface border border-light-border text-[14px] leading-[20px] text-light-on-surface placeholder:text-light-on-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary resize-none"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowGeminiKey((v) => !v)}
-                      aria-label={showGeminiKey ? "Sembunyikan kunci" : "Tampilkan kunci"}
-                      aria-pressed={showGeminiKey}
-                      title={showGeminiKey ? "Sembunyikan kunci" : "Tampilkan kunci"}
-                      className="absolute right-1 top-1.5 inline-flex items-center justify-center w-8 h-8 rounded-[8px] text-light-on-surface-muted hover:bg-light-surface-subtle hover:text-light-on-surface transition-colors"
-                    >
-                      {showGeminiKey ? (
-                        <EyeOff className="w-[18px] h-[18px]" aria-hidden="true" />
-                      ) : (
-                        <Eye className="w-[18px] h-[18px]" aria-hidden="true" />
-                      )}
-                    </button>
+            {/* 1. UMUM */}
+            {category === "umum" && (
+              <div className="flex flex-col gap-5">
+                {/* Penilaian Otomatis Info Box */}
+                <div className="bg-[var(--bg-surface-muted,theme(colors.light-surface-subtle))] border border-[var(--border-subtle,theme(colors.light-border))] rounded-[12px] p-4 flex items-start gap-3">
+                  <div className="w-8 h-8 rounded-[10px] bg-primary-tint text-primary flex items-center justify-center shrink-0">
+                    <Sparkles className="w-[18px] h-[18px]" aria-hidden="true" />
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => handleAddGeminiKeys()}
-                    className="px-4 py-2 rounded-[10px] bg-primary text-on-primary text-[14px] leading-[20px] font-medium hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary shrink-0"
-                  >
-                    Tambah
-                  </button>
-                </div>
-
-                {geminiNotice && (
-                  <p
-                    role="status"
-                    className="text-[12px] leading-[16px] text-primary font-medium"
-                  >
-                    {geminiNotice}
-                  </p>
-                )}
-
-                <p className="text-[12px] leading-[16px] text-light-on-surface-muted">
-                  Jika satu kunci penuh, sistem otomatis pindah ke kunci berikutnya. Bisa tempel banyak kunci sekaligus (dipisah baris baru, koma, titik koma, atau spasi). Kunci hanya disimpan di browser komputer ini.
-                </p>
-                <p className="text-[12px] leading-[16px]">
-                  <a
-                    href="https://aistudio.google.com/apikey"
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-primary font-medium hover:underline"
-                  >
-                    Cara buat kunci gratis
-                  </a>
-                </p>
-              </div>
-
-              {/* 1b. Section: Kunci OpenRouter opsional untuk tanya-jawab cepat */}
-              <div className="flex flex-col gap-2">
-                <div className="flex items-center justify-between gap-3">
-                  <label
-                    htmlFor="openrouter-api-key"
-                    className="font-title text-[15px] leading-[22px] font-semibold text-light-on-surface"
-                  >
-                    Kunci OpenRouter (Opsional — untuk Chat)
-                  </label>
-                  <span
-                    role="status"
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[12px] leading-[14px] font-semibold tabular-nums ${
-                      openRouterKeys.length > 0
-                        ? "bg-whatsapp-tint text-on-whatsapp-tint"
-                        : "bg-light-surface-subtle text-light-on-surface-muted"
-                    }`}
-                  >
-                    <span
-                      className={`w-1.5 h-1.5 rounded-full ${
-                        openRouterKeys.length > 0 ? "bg-whatsapp" : "bg-light-border-strong"
-                      }`}
-                      aria-hidden="true"
-                    />
-                    <span>
-                      {openRouterKeys.length > 0
-                        ? `${openRouterKeys.length} Kunci Aktif`
-                        : "Belum Diisi"}
-                    </span>
-                  </span>
-                </div>
-
-                {openRouterKeys.length > 0 && (
-                  <ul className="flex flex-col gap-1.5">
-                    {openRouterKeys.map((key) => (
-                      <li
-                        key={key}
-                        className="flex items-center justify-between gap-2 pl-3 pr-1.5 py-1.5 rounded-[8px] bg-light-surface-subtle border border-light-border text-[12px] leading-[16px] text-light-on-surface"
-                      >
-                        <span className="font-mono tabular-nums truncate">
-                          {maskApiKey(key)}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            saveOpenRouterKeys(
-                              openRouterKeys.filter((k) => k !== key)
-                            );
-                            setOpenRouterNotice(null);
-                          }}
-                          aria-label={`Hapus kunci ${maskApiKey(key)}`}
-                          title="Hapus kunci"
-                          className="inline-flex items-center justify-center w-7 h-7 rounded-[6px] text-light-on-surface-muted hover:bg-danger-tint hover:text-danger transition-colors shrink-0"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-
-                <div className="flex items-start gap-2">
-                  <div className="relative flex-1 min-w-0">
-                    <textarea
-                      id="openrouter-api-key"
-                      rows={2}
-                      value={openRouterDraft}
-                      onChange={(e) => {
-                        setOpenRouterDraft(e.target.value);
-                        if (openRouterNotice) setOpenRouterNotice(null);
-                      }}
-                      onPaste={(e) => {
-                        const pasted = e.clipboardData.getData("text");
-                        if (/[\s,;]/.test(pasted.trim())) {
-                          e.preventDefault();
-                          handleAddOpenRouterKeys(pasted);
-                        }
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && !e.shiftKey) {
-                          e.preventDefault();
-                          handleAddOpenRouterKeys(e.currentTarget.value);
-                        }
-                      }}
-                      placeholder="Tempel satu atau banyak kunci (baris baru, koma, titik koma, atau spasi)"
-                      autoComplete="off"
-                      spellCheck={false}
-                      style={
-                        showOpenRouterKey
-                          ? undefined
-                          : ({ WebkitTextSecurity: "disc" } as React.CSSProperties)
-                      }
-                      className="w-full px-3.5 py-2 pr-10 rounded-[10px] bg-light-surface border border-light-border text-[14px] leading-[20px] text-light-on-surface placeholder:text-light-on-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary resize-none"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowOpenRouterKey((v) => !v)}
-                      aria-label={showOpenRouterKey ? "Sembunyikan kunci" : "Tampilkan kunci"}
-                      aria-pressed={showOpenRouterKey}
-                      title={showOpenRouterKey ? "Sembunyikan kunci" : "Tampilkan kunci"}
-                      className="absolute right-1 top-1.5 inline-flex items-center justify-center w-8 h-8 rounded-[8px] text-light-on-surface-muted hover:bg-light-surface-subtle hover:text-light-on-surface transition-colors"
-                    >
-                      {showOpenRouterKey ? (
-                        <EyeOff className="w-[18px] h-[18px]" aria-hidden="true" />
-                      ) : (
-                        <Eye className="w-[18px] h-[18px]" aria-hidden="true" />
-                      )}
-                    </button>
+                  <div className="flex flex-col gap-0.5">
+                    <h3 className="font-title text-[14.5px] leading-[21px] font-semibold text-[var(--text-primary,theme(colors.light-on-surface))]">
+                      Penilaian Otomatis Aktif
+                    </h3>
+                    <p className="text-[13.5px] leading-[21px] text-[var(--text-secondary,theme(colors.light-on-surface-muted))] text-pretty">
+                      Sistem otomatis memilih jalur terbaik dan tercepat setiap kali video
+                      dinilai, tanpa perlu atur manual.
+                    </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => handleAddOpenRouterKeys()}
-                    className="px-4 py-2 rounded-[10px] bg-primary text-on-primary text-[14px] leading-[20px] font-medium hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary shrink-0"
-                  >
-                    Tambah
-                  </button>
                 </div>
 
-                {openRouterNotice && (
-                  <p
-                    role="status"
-                    className="text-[12px] leading-[16px] text-primary font-medium"
-                  >
-                    {openRouterNotice}
-                  </p>
-                )}
-
-                <p className="text-[12px] leading-[16px] text-light-on-surface-muted">
-                  Dipakai untuk tanya-jawab cepat. Jika satu kunci penuh, sistem otomatis pindah ke kunci berikutnya. Jika kosong, chat otomatis memakai Gemini.
-                </p>
-                <p className="text-[12px] leading-[16px]">
-                  <a
-                    href="https://openrouter.ai/keys"
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-primary font-medium hover:underline"
-                  >
-                    Buat kunci gratis
-                  </a>
-                </p>
-              </div>
-
-              {/* 1c. Section: Kunci FreeAI opsional sebagai cadangan chat kedua */}
-              <div className="flex flex-col gap-2">
-                <div className="flex items-center justify-between gap-3">
-                  <label
-                    htmlFor="freeai-api-key"
-                    className="font-title text-[15px] leading-[22px] font-semibold text-light-on-surface"
-                  >
-                    Kunci FreeAI (Opsional — Cadangan Chat)
-                  </label>
-                  <span
-                    role="status"
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[12px] leading-[14px] font-semibold tabular-nums ${
-                      freeAiKeys.length > 0
-                        ? "bg-whatsapp-tint text-on-whatsapp-tint"
-                        : "bg-light-surface-subtle text-light-on-surface-muted"
-                    }`}
-                  >
-                    <span
-                      className={`w-1.5 h-1.5 rounded-full ${
-                        freeAiKeys.length > 0 ? "bg-whatsapp" : "bg-light-border-strong"
-                      }`}
-                      aria-hidden="true"
-                    />
-                    <span>
-                      {freeAiKeys.length > 0
-                        ? `${freeAiKeys.length} Kunci Aktif`
-                        : "Opsional"}
-                    </span>
-                  </span>
-                </div>
-
-                {freeAiKeys.length > 0 && (
-                  <ul className="flex flex-col gap-1.5">
-                    {freeAiKeys.map((key) => (
-                      <li
-                        key={key}
-                        className="flex items-center justify-between gap-2 pl-3 pr-1.5 py-1.5 rounded-[8px] bg-light-surface-subtle border border-light-border text-[12px] leading-[16px] text-light-on-surface"
-                      >
-                        <span className="font-mono tabular-nums truncate">
-                          {maskApiKey(key)}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            saveFreeAiKeys(freeAiKeys.filter((k) => k !== key));
-                            setFreeAiNotice(null);
-                          }}
-                          aria-label={`Hapus kunci ${maskApiKey(key)}`}
-                          title="Hapus kunci"
-                          className="inline-flex items-center justify-center w-7 h-7 rounded-[6px] text-light-on-surface-muted hover:bg-danger-tint hover:text-danger transition-colors shrink-0"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-
-                <div className="flex items-start gap-2">
-                  <div className="relative flex-1 min-w-0">
-                    <textarea
-                      id="freeai-api-key"
-                      rows={2}
-                      value={freeAiDraft}
-                      onChange={(e) => {
-                        setFreeAiDraft(e.target.value);
-                        if (freeAiNotice) setFreeAiNotice(null);
-                      }}
-                      onPaste={(e) => {
-                        const pasted = e.clipboardData.getData("text");
-                        if (/[\s,;]/.test(pasted.trim())) {
-                          e.preventDefault();
-                          handleAddFreeAiKeys(pasted);
-                        }
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && !e.shiftKey) {
-                          e.preventDefault();
-                          handleAddFreeAiKeys(e.currentTarget.value);
-                        }
-                      }}
-                      placeholder="Tempel satu atau banyak kunci (baris baru, koma, titik koma, atau spasi)"
-                      autoComplete="off"
-                      spellCheck={false}
-                      style={
-                        showFreeAiKey
-                          ? undefined
-                          : ({ WebkitTextSecurity: "disc" } as React.CSSProperties)
-                      }
-                      className="w-full px-3.5 py-2 pr-10 rounded-[10px] bg-light-surface border border-light-border text-[14px] leading-[20px] text-light-on-surface placeholder:text-light-on-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary resize-none"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowFreeAiKey((v) => !v)}
-                      aria-label={showFreeAiKey ? "Sembunyikan kunci" : "Tampilkan kunci"}
-                      aria-pressed={showFreeAiKey}
-                      title={showFreeAiKey ? "Sembunyikan kunci" : "Tampilkan kunci"}
-                      className="absolute right-1 top-1.5 inline-flex items-center justify-center w-8 h-8 rounded-[8px] text-light-on-surface-muted hover:bg-light-surface-subtle hover:text-light-on-surface transition-colors"
+                {/* Segmented controls: Tampilan & Kirim Pesan */}
+                <div className="bg-[var(--bg-surface,theme(colors.light-surface))] border border-[var(--border-subtle,theme(colors.light-border))] rounded-[12px] divide-y divide-[var(--border-subtle,theme(colors.light-border))] overflow-hidden">
+                  {/* Tampilan */}
+                  <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex flex-col gap-0.5">
+                      <span className="text-[14px] leading-[20px] font-medium text-[var(--text-primary,theme(colors.light-on-surface))]">
+                        Tampilan
+                      </span>
+                      <span className="text-[12px] leading-[16px] text-[var(--text-secondary,theme(colors.light-on-surface-muted))]">
+                        Pilih warna layar yang paling nyaman untuk mata.
+                      </span>
+                    </div>
+                    <div
+                      role="group"
+                      aria-label="Pilihan tampilan"
+                      className="inline-flex p-1 rounded-[10px] bg-[var(--bg-surface-muted,theme(colors.light-background))] border border-[var(--border-subtle,theme(colors.light-border))] gap-1 self-start sm:self-auto shrink-0"
                     >
-                      {showFreeAiKey ? (
-                        <EyeOff className="w-[18px] h-[18px]" aria-hidden="true" />
-                      ) : (
-                        <Eye className="w-[18px] h-[18px]" aria-hidden="true" />
-                      )}
-                    </button>
+                      <button
+                        type="button"
+                        aria-pressed={currentTheme === "light"}
+                        onClick={() => onUpdateSettings({ theme: "light" })}
+                        className={`px-3 py-1.5 rounded-[7px] text-[12.5px] leading-[16px] font-medium transition-colors whitespace-nowrap ${
+                          currentTheme === "light"
+                            ? "bg-[var(--bg-surface,theme(colors.light-surface))] text-primary shadow-sm"
+                            : "text-[var(--text-secondary,theme(colors.light-on-surface-muted))] hover:text-[var(--text-primary,theme(colors.light-on-surface))]"
+                        }`}
+                      >
+                        Terang Lembut
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={currentTheme === "dark"}
+                        onClick={() => onUpdateSettings({ theme: "dark" })}
+                        className={`px-3 py-1.5 rounded-[7px] text-[12.5px] leading-[16px] font-medium transition-colors whitespace-nowrap ${
+                          currentTheme === "dark"
+                            ? "bg-[var(--bg-surface,theme(colors.light-surface))] text-primary shadow-sm"
+                            : "text-[var(--text-secondary,theme(colors.light-on-surface-muted))] hover:text-[var(--text-primary,theme(colors.light-on-surface))]"
+                        }`}
+                      >
+                        Gelap
+                      </button>
+                    </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => handleAddFreeAiKeys()}
-                    className="px-4 py-2 rounded-[10px] bg-primary text-on-primary text-[14px] leading-[20px] font-medium hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary shrink-0"
-                  >
-                    Tambah
-                  </button>
+
+                  {/* Kirim Pesan */}
+                  <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex flex-col gap-0.5">
+                      <span className="text-[14px] leading-[20px] font-medium text-[var(--text-primary,theme(colors.light-on-surface))]">
+                        Kirim Pesan
+                      </span>
+                      <span className="text-[12px] leading-[16px] text-[var(--text-secondary,theme(colors.light-on-surface-muted))]">
+                        Atur tombol papan ketik untuk mengirim pertanyaan.
+                      </span>
+                    </div>
+                    <div
+                      role="group"
+                      aria-label="Pintasan kirim pesan"
+                      className="inline-flex p-1 rounded-[10px] bg-[var(--bg-surface-muted,theme(colors.light-background))] border border-[var(--border-subtle,theme(colors.light-border))] gap-1 self-start sm:self-auto shrink-0"
+                    >
+                      <button
+                        type="button"
+                        aria-pressed={currentShortcut === "enter"}
+                        onClick={() => onUpdateSettings({ sendShortcut: "enter" })}
+                        className={`px-3 py-1.5 rounded-[7px] text-[12.5px] leading-[16px] font-medium transition-colors whitespace-nowrap ${
+                          currentShortcut === "enter"
+                            ? "bg-[var(--bg-surface,theme(colors.light-surface))] text-primary shadow-sm"
+                            : "text-[var(--text-secondary,theme(colors.light-on-surface-muted))] hover:text-[var(--text-primary,theme(colors.light-on-surface))]"
+                        }`}
+                      >
+                        Enter
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={currentShortcut === "ctrl_enter"}
+                        onClick={() => onUpdateSettings({ sendShortcut: "ctrl_enter" })}
+                        className={`px-3 py-1.5 rounded-[7px] text-[12.5px] leading-[16px] font-medium transition-colors whitespace-nowrap ${
+                          currentShortcut === "ctrl_enter"
+                            ? "bg-[var(--bg-surface,theme(colors.light-surface))] text-primary shadow-sm"
+                            : "text-[var(--text-secondary,theme(colors.light-on-surface-muted))] hover:text-[var(--text-primary,theme(colors.light-on-surface))]"
+                        }`}
+                      >
+                        Ctrl+Enter
+                      </button>
+                    </div>
+                  </div>
                 </div>
 
-                {freeAiNotice && (
-                  <p
-                    role="status"
-                    className="text-[12px] leading-[16px] text-primary font-medium"
-                  >
-                    {freeAiNotice}
-                  </p>
-                )}
-
-                <p className="text-[12px] leading-[16px] text-light-on-surface-muted">
-                  Dipakai otomatis jika OpenRouter penuh atau kosong. Hindari mengirim data rahasia.
-                </p>
-                <p className="text-[12px] leading-[16px]">
-                  <a
-                    href="https://www.freeai.com/"
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-primary font-medium hover:underline"
-                  >
-                    Buat kunci gratis
-                  </a>
-                </p>
-              </div>
-
-              {/* 2. Section: Status Semua Kunci */}
-              <div className="flex flex-col gap-2">
-                <div className="flex items-center justify-between gap-3">
-                  <span className="font-title text-[15px] leading-[22px] font-semibold text-light-on-surface">
-                    Status Semua Kunci
-                  </span>
-                  <span
-                    role="status"
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[12px] leading-[14px] font-semibold tabular-nums ${
-                      keyTestResults.length === 0
-                        ? "bg-light-surface-subtle text-light-on-surface-muted"
-                        : activeKeyTestCount === keyTestResults.length
-                          ? "bg-whatsapp-tint text-on-whatsapp-tint"
-                          : activeKeyTestCount > 0
-                            ? "bg-warning-tint text-on-warning-tint"
-                            : "bg-danger-tint text-on-danger-tint"
-                    }`}
-                  >
-                    <span
-                      className={`w-1.5 h-1.5 rounded-full ${
-                        keyTestResults.length === 0
-                          ? "bg-light-border-strong"
-                          : activeKeyTestCount === keyTestResults.length
-                            ? "bg-whatsapp"
-                            : activeKeyTestCount > 0
-                              ? "bg-warning"
-                              : "bg-danger"
-                      }`}
-                      aria-hidden="true"
-                    />
-                    <span>
-                      {keyTestResults.length === 0
-                        ? "Belum Dites"
-                        : `${activeKeyTestCount}/${keyTestResults.length} Aktif`}
-                    </span>
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-[12px] bg-light-surface border border-light-border">
-                  <p className="text-[13px] leading-[19px] text-light-on-surface-muted min-w-0">
-                    Tes semua kunci Gemini, OpenRouter, dan FreeAI sekaligus.
-                  </p>
-                  <button
-                    type="button"
-                    disabled={testingKeys || totalSavedKeys === 0}
-                    onClick={() => void handleTestAllKeys()}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] bg-light-surface text-light-on-surface border border-light-border text-[13px] font-medium hover:bg-light-surface-subtle transition-colors shrink-0 whitespace-nowrap disabled:opacity-60 disabled:cursor-not-allowed"
-                  >
-                    <RefreshCw
-                      className={`w-3.5 h-3.5 ${testingKeys ? "animate-spin" : ""}`}
-                      aria-hidden="true"
-                    />
-                    <span>{testingKeys ? "Mengecek..." : "Cek Semua Kunci"}</span>
-                  </button>
-                </div>
-
-                {keyTestResults.length > 0 && (
-                  <ul className="border border-light-border rounded-[12px] divide-y divide-light-border bg-light-surface overflow-hidden">
-                    {keyTestResults.map((item) => {
-                      const providerLabel =
-                        item.provider === "gemini"
-                          ? "Gemini"
-                          : item.provider === "openrouter"
-                            ? "OpenRouter"
-                            : "FreeAI";
-                      const pillClass =
-                        item.status === "active"
-                          ? "bg-whatsapp-tint text-on-whatsapp-tint"
-                          : item.status === "rate_limited"
-                            ? "bg-warning-tint text-on-warning-tint"
-                            : item.status === "invalid"
-                              ? "bg-danger-tint text-on-danger-tint"
-                              : "bg-light-surface-subtle text-light-on-surface-muted";
-                      return (
-                        <li
-                          key={`${item.provider}-${item.key}`}
-                          className="px-3.5 py-2 flex items-center justify-between gap-2 text-[12px] leading-[16px]"
-                        >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span className="font-medium text-light-on-surface shrink-0">
-                              {providerLabel}
-                            </span>
-                            <span className="font-mono tabular-nums text-light-on-surface-muted truncate">
-                              {item.masked}
-                            </span>
-                          </div>
-                          <span
-                            className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] leading-[14px] font-semibold shrink-0 whitespace-nowrap ${pillClass}`}
-                          >
-                            {item.label}
-                          </span>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </div>
-
-              {/* 2. Section: Penilaian Otomatis (Read-only Info Box) */}
-              <div className="bg-light-surface-subtle border border-light-border rounded-[12px] p-4 flex items-start gap-3">
-                <div className="w-8 h-8 rounded-[10px] bg-primary-tint text-primary flex items-center justify-center shrink-0">
-                  <Sparkles className="w-[18px] h-[18px]" aria-hidden="true" />
-                </div>
-                <div className="flex flex-col gap-0.5">
-                  <h2 className="font-title text-[15px] leading-[22px] font-semibold text-light-on-surface">
-                    Penilaian Otomatis Aktif
-                  </h2>
-                  <p className="text-[14px] leading-[22px] text-light-on-surface-muted text-pretty">
-                    Sistem otomatis memilih jalur terbaik dan tercepat setiap kali video dinilai,
-                    tanpa perlu atur manual.
-                  </p>
-                </div>
-              </div>
-
-              {/* 3. Section: Preferensi Evaluasi */}
-              <div className="flex flex-col gap-2">
-                <h2 className="font-title text-[15px] leading-[22px] font-semibold text-light-on-surface">
-                  Preferensi Evaluasi
-                </h2>
-
-                <div className="bg-light-surface border border-light-border rounded-[12px] divide-y divide-light-border overflow-hidden">
-                  {/* Row 1: Mode Cepat (Hanya Suara & Skrip) */}
+                {/* Preferensi Evaluasi Toggles */}
+                <div className="bg-[var(--bg-surface,theme(colors.light-surface))] border border-[var(--border-subtle,theme(colors.light-border))] rounded-[12px] divide-y divide-[var(--border-subtle,theme(colors.light-border))] overflow-hidden">
+                  {/* Mode Cepat */}
                   <div className="p-4 flex items-center justify-between gap-4">
                     <div className="flex flex-col gap-0.5">
-                      <span className="text-[14px] leading-[20px] font-medium text-light-on-surface">
+                      <span className="text-[14px] leading-[20px] font-medium text-[var(--text-primary,theme(colors.light-on-surface))]">
                         Mode Cepat (Hanya Suara &amp; Skrip)
                       </span>
-                      <span className="text-[12px] leading-[16px] font-medium text-light-on-surface-muted">
+                      <span className="text-[12px] leading-[16px] text-[var(--text-secondary,theme(colors.light-on-surface-muted))]">
                         Lebih cepat saat antrean banyak atau jaringan kurang stabil. Penilaian visual dilewati.
                       </span>
                     </div>
@@ -1172,116 +586,936 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                         onUpdateSettings({ fastModeAudioOnly: !settings.fastModeAudioOnly })
                       }
                       className={`relative inline-flex h-6 w-11 shrink-0 rounded-full p-0.5 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
-                        settings.fastModeAudioOnly ? "bg-primary" : "bg-light-border-strong"
+                        settings.fastModeAudioOnly ? "bg-primary" : "bg-slate-300"
                       }`}
                     >
                       <span
-                        className={`pointer-events-none inline-block h-5 w-5 rounded-full bg-light-surface shadow-sm transition-transform duration-150 ${
+                        className={`pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow-sm transition-transform duration-150 ${
                           settings.fastModeAudioOnly ? "translate-x-5" : "translate-x-0"
                         }`}
                       />
                     </button>
                   </div>
 
-                  {/* Row 2: Jaga Layar Tetap Menyala */}
+                  {/* Jaga Layar Tetap Menyala */}
                   <div className="p-4 flex items-center justify-between gap-4">
                     <div className="flex flex-col gap-0.5">
-                      <span className="text-[14px] leading-[20px] font-medium text-light-on-surface">
+                      <span className="text-[14px] leading-[20px] font-medium text-[var(--text-primary,theme(colors.light-on-surface))]">
                         Jaga Layar Tetap Menyala
                       </span>
-                      <span className="text-[12px] leading-[16px] font-medium text-light-on-surface-muted">
+                      <span className="text-[12px] leading-[16px] text-[var(--text-secondary,theme(colors.light-on-surface-muted))]">
                         Mencegah layar laptop mati otomatis selama video sedang dinilai.
                       </span>
                     </div>
                     <button
                       type="button"
                       role="switch"
-                      aria-checked={settings.keepScreenAwake}
+                      aria-checked={Boolean(settings.keepScreenAwake)}
                       aria-label="Jaga Layar Tetap Menyala"
                       onClick={() =>
                         onUpdateSettings({ keepScreenAwake: !settings.keepScreenAwake })
                       }
                       className={`relative inline-flex h-6 w-11 shrink-0 rounded-full p-0.5 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
-                        settings.keepScreenAwake ? "bg-primary" : "bg-light-border-strong"
+                        settings.keepScreenAwake ? "bg-primary" : "bg-slate-300"
                       }`}
                     >
                       <span
-                        className={`pointer-events-none inline-block h-5 w-5 rounded-full bg-light-surface shadow-sm transition-transform duration-150 ${
+                        className={`pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow-sm transition-transform duration-150 ${
                           settings.keepScreenAwake ? "translate-x-5" : "translate-x-0"
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  {/* Catatan Waktu di WhatsApp */}
+                  <div className="p-4 flex items-center justify-between gap-4">
+                    <div className="flex flex-col gap-0.5">
+                      <span className="text-[14px] leading-[20px] font-medium text-[var(--text-primary,theme(colors.light-on-surface))]">
+                        Sertakan catatan waktu di pesan WhatsApp
+                      </span>
+                      <span className="text-[12px] leading-[16px] text-[var(--text-secondary,theme(colors.light-on-surface-muted))]">
+                        Menampilkan menit temuan agar staf mudah mengecek ulang video.
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={settings.includeTimestampsInWa}
+                      aria-label="Sertakan catatan waktu di pesan WhatsApp"
+                      onClick={() =>
+                        onUpdateSettings({
+                          includeTimestampsInWa: !settings.includeTimestampsInWa,
+                        })
+                      }
+                      className={`relative inline-flex h-6 w-11 shrink-0 rounded-full p-0.5 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                        settings.includeTimestampsInWa ? "bg-primary" : "bg-slate-300"
+                      }`}
+                    >
+                      <span
+                        className={`pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow-sm transition-transform duration-150 ${
+                          settings.includeTimestampsInWa ? "translate-x-5" : "translate-x-0"
                         }`}
                       />
                     </button>
                   </div>
                 </div>
               </div>
+            )}
 
-              {/* 4. Format Ringkasan WA */}
-              <div className="flex flex-col gap-3">
-                <label className="flex items-center justify-between gap-3 p-3 rounded-[12px] bg-light-surface-subtle border border-light-border cursor-pointer">
-                  <span className="flex flex-col gap-0.5">
-                    <span className="text-[14px] leading-[20px] font-medium text-light-on-surface">
-                      Sertakan catatan waktu di pesan WhatsApp
-                    </span>
-                    <span className="text-[12px] leading-[16px] font-medium text-light-on-surface-muted">
-                      Menampilkan menit temuan agar staf mudah mengecek ulang video.
-                    </span>
-                  </span>
-                  <input
-                    type="checkbox"
-                    checked={settings.includeTimestampsInWa}
-                    onChange={(e) =>
-                      onUpdateSettings({ includeTimestampsInWa: e.target.checked })
-                    }
-                    className="w-4 h-4 rounded-[4px] accent-primary shrink-0"
-                  />
-                </label>
-              </div>
-
-              {/* 5. Subtle Danger / Reset Row */}
-              <div className="pt-1 flex items-center justify-between gap-3">
-                <span className="text-[14px] leading-[22px] text-light-on-surface-muted">
-                  Bersihkan Riwayat Chat
-                </span>
-                <div className="flex items-center gap-2">
-                  {confirmClearHistory ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmClearHistory(false)}
-                        className="px-3 py-1.5 rounded-[10px] bg-light-surface text-light-on-surface-muted border border-light-border text-[12px] font-medium hover:bg-light-surface-subtle"
-                      >
-                        Batal
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onClearHistory();
-                          setConfirmClearHistory(false);
-                        }}
-                        className="px-3 py-1.5 rounded-[10px] bg-danger text-on-danger text-[12px] font-medium hover:opacity-95"
-                      >
-                        Yakin Hapus
-                      </button>
-                    </>
-                  ) : (
+            {/* 2. SKRIP AKTIF */}
+            {category === "skrip" &&
+              (previewScript ? (
+                <div className="flex flex-col gap-3">
+                  <div className="flex items-center justify-between gap-3">
                     <button
                       type="button"
-                      onClick={() => setConfirmClearHistory(true)}
-                      className="px-3 py-1.5 rounded-[10px] bg-light-surface text-danger border border-light-border text-[12px] leading-[16px] font-medium hover:bg-danger-tint hover:border-danger transition-colors"
+                      onClick={() => setPreviewScript(null)}
+                      className="inline-flex items-center gap-1.5 text-[13px] font-medium text-primary hover:underline"
                     >
-                      Hapus Riwayat
+                      <ArrowLeft className="w-4 h-4" />
+                      <span>Kembali ke daftar file</span>
                     </button>
+                    <span className="text-[12px] text-[var(--text-secondary,theme(colors.light-on-surface-muted))] tabular-nums">
+                      {previewScript.sizeLabel}
+                    </span>
+                  </div>
+                  <div className="bg-[var(--bg-surface-muted,theme(colors.light-surface-subtle))] border border-[var(--border-subtle,theme(colors.light-border))] rounded-[12px] p-4">
+                    <h3 className="font-title text-[15px] font-semibold text-[var(--text-primary,theme(colors.light-on-surface))] mb-2 break-words">
+                      {previewScript.name}
+                    </h3>
+                    <pre className="whitespace-pre-wrap break-words font-body text-[13px] leading-[21px] text-[var(--text-secondary,theme(colors.light-on-surface-muted))] max-h-[340px] overflow-y-auto">
+                      {previewScript.content}
+                    </pre>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex flex-col gap-4">
+                  <p className="text-[13.5px] leading-[21px] text-[var(--text-secondary,theme(colors.light-on-surface-muted))] text-pretty">
+                    Masukkan semua panduan atau skrip roleplay sekaligus di sini. Sistem akan
+                    otomatis membaca dan menyesuaikannya dengan isi video.
+                  </p>
+
+                  {/* Single Unified Drag-and-Drop Zone */}
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    multiple
+                    accept=".pdf,.docx,.xlsx,.xls,.csv,.txt,.md"
+                    className="hidden"
+                    onChange={(e) => {
+                      if (e.target.files?.length) {
+                        void processFiles(e.target.files);
+                        e.target.value = "";
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    disabled={uploading}
+                    onClick={() => fileInputRef.current?.click()}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setDragging(true);
+                    }}
+                    onDragLeave={() => setDragging(false)}
+                    onDrop={handleDrop}
+                    className={`w-full min-h-[140px] rounded-[12px] border-[1.5px] border-dashed px-6 py-4 flex flex-col items-center justify-center gap-2 text-center transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                      dragging
+                        ? "bg-primary-tint border-primary"
+                        : "bg-[var(--bg-surface-muted,theme(colors.light-surface-subtle))] border-[var(--border-subtle,theme(colors.light-border-strong))] hover:bg-primary-tint/50 hover:border-primary"
+                    } ${uploading ? "opacity-75 cursor-wait" : ""}`}
+                  >
+                    <span className="w-10 h-10 rounded-full bg-primary-tint text-primary flex items-center justify-center">
+                      {uploading ? (
+                        <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <CloudUpload className="w-5 h-5" aria-hidden="true" />
+                      )}
+                    </span>
+                    <div className="flex flex-col gap-0.5">
+                      <span className="font-title text-[14.5px] leading-[21px] font-semibold text-[var(--text-primary,theme(colors.light-on-surface))]">
+                        {uploading
+                          ? "Membaca isi file skrip..."
+                          : "Tarik & letakkan file skrip ke sini"}
+                      </span>
+                      <span className="text-[13.5px] leading-[20px] text-[var(--text-secondary,theme(colors.light-on-surface-muted))]">
+                        atau <span className="text-primary font-medium">klik untuk memilih</span> dari komputer
+                      </span>
+                      <span className="text-[12px] leading-[16px] text-[var(--text-secondary,theme(colors.light-on-surface-muted))]">
+                        Mendukung .pdf, .docx, .xlsx, .xls, .csv, .txt, atau .md — bisa unggah banyak sekaligus
+                      </span>
+                    </div>
+                  </button>
+
+                  {duplicateNotice && (
+                    <div
+                      role="status"
+                      className="px-3 py-2 rounded-[10px] bg-warning-tint border border-warning/20 text-on-warning-tint text-[13px] leading-[18px]"
+                    >
+                      {duplicateNotice}
+                    </div>
+                  )}
+
+                  {uploadError && (
+                    <div
+                      role="alert"
+                      className="px-3 py-2 rounded-[10px] bg-danger-tint border border-danger/20 text-on-danger-tint text-[13px] leading-[18px]"
+                    >
+                      {uploadError}
+                    </div>
+                  )}
+
+                  {/* Active Files List */}
+                  <div className="flex flex-col gap-2">
+                    <div className="flex items-center justify-between gap-3">
+                      <h3 className="font-title text-[14.5px] leading-[21px] font-semibold text-[var(--text-primary,theme(colors.light-on-surface))] tabular-nums">
+                        File Aktif ({activeScriptCount})
+                      </h3>
+                      {scripts.length > 0 && (
+                        <div className="flex items-center gap-2">
+                          {confirmClearScripts ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmClearScripts(false)}
+                                className="text-[12px] font-medium text-[var(--text-secondary,theme(colors.light-on-surface-muted))] hover:text-[var(--text-primary,theme(colors.light-on-surface))]"
+                              >
+                                Batal
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onClearAllScripts();
+                                  setConfirmClearScripts(false);
+                                }}
+                                className="text-[12px] font-semibold text-danger hover:underline"
+                              >
+                                Yakin Hapus?
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmClearScripts(true)}
+                              className="text-[12px] leading-[16px] font-medium text-[var(--text-secondary,theme(colors.light-on-surface-muted))] hover:text-danger transition-colors"
+                            >
+                              Hapus Semua
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {scripts.length === 0 ? (
+                      <div className="border border-[var(--border-subtle,theme(colors.light-border))] rounded-[12px] bg-[var(--bg-surface-muted,theme(colors.light-surface-subtle))] px-4 py-6 text-center text-[13px] text-[var(--text-secondary,theme(colors.light-on-surface-muted))]">
+                        Belum ada file skrip. Unggah panduan roleplay BRI untuk evaluasi lebih akurat.
+                      </div>
+                    ) : (
+                      <ul className="border border-[var(--border-subtle,theme(colors.light-border))] rounded-[12px] divide-y divide-[var(--border-subtle,theme(colors.light-border))] bg-[var(--bg-surface,theme(colors.light-surface))] overflow-hidden">
+                        {scripts.map((file) => (
+                          <li
+                            key={file.id}
+                            className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-[var(--bg-surface-muted,theme(colors.light-surface-subtle))]/60 transition-colors duration-150"
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <FileText
+                                className={`w-[18px] h-[18px] shrink-0 ${
+                                  file.active ? "text-primary" : "text-[var(--text-secondary,theme(colors.light-on-surface-muted))]"
+                                }`}
+                                aria-hidden="true"
+                              />
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span
+                                  className={`text-[14px] leading-[20px] font-medium truncate ${
+                                    file.active
+                                      ? "text-[var(--text-primary,theme(colors.light-on-surface))]"
+                                      : "text-[var(--text-secondary,theme(colors.light-on-surface-muted))] line-through"
+                                  }`}
+                                >
+                                  {file.name}
+                                </span>
+                                <span className="text-[12px] leading-[16px] text-[var(--text-secondary,theme(colors.light-on-surface-muted))] shrink-0 tabular-nums">
+                                  {file.sizeLabel}
+                                </span>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-3 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => onToggleScriptActive(file.id)}
+                                title={file.active ? "Klik untuk nonaktifkan" : "Klik untuk aktifkan"}
+                                className={`inline-flex items-center gap-1.5 text-[12px] leading-[16px] font-medium transition-colors whitespace-nowrap ${
+                                  file.active
+                                    ? "text-on-whatsapp-tint"
+                                    : "text-[var(--text-secondary,theme(colors.light-on-surface-muted))]"
+                                }`}
+                              >
+                                <span
+                                  className={`w-2 h-2 rounded-full ${
+                                    file.active ? "bg-whatsapp" : "bg-slate-300"
+                                  }`}
+                                  aria-hidden="true"
+                                />
+                                <span>{file.active ? "Aktif" : "Nonaktif"}</span>
+                              </button>
+
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => setPreviewScript(file)}
+                                  aria-label={`Lihat ${file.name}`}
+                                  title="Lihat"
+                                  className="inline-flex items-center justify-center w-8 h-8 rounded-[10px] text-[var(--text-secondary,theme(colors.light-on-surface-muted))] hover:bg-[var(--bg-surface-muted,theme(colors.light-background))] hover:text-[var(--text-primary,theme(colors.light-on-surface))] transition-colors"
+                                >
+                                  <Eye className="w-[18px] h-[18px]" aria-hidden="true" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => onDeleteScript(file.id)}
+                                  aria-label={`Hapus ${file.name}`}
+                                  title="Hapus"
+                                  className="inline-flex items-center justify-center w-8 h-8 rounded-[10px] text-[var(--text-secondary,theme(colors.light-on-surface-muted))] hover:bg-danger-tint hover:text-danger transition-colors"
+                                >
+                                  <Trash2 className="w-[18px] h-[18px]" aria-hidden="true" />
+                                </button>
+                              </div>
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                </div>
+              ))}
+
+            {/* 3. KUNCI & KONEKSI */}
+            {category === "kunci" && (
+              <div className="flex flex-col gap-6">
+                {/* Status Semua Kunci */}
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="font-title text-[14.5px] leading-[21px] font-semibold text-[var(--text-primary,theme(colors.light-on-surface))]">
+                      Status Semua Kunci
+                    </span>
+                    <span
+                      role="status"
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[12px] leading-[14px] font-semibold tabular-nums ${
+                        keyTestResults.length === 0
+                          ? "bg-[var(--bg-surface-muted,theme(colors.light-surface-subtle))] text-[var(--text-secondary,theme(colors.light-on-surface-muted))]"
+                          : activeKeyTestCount === keyTestResults.length
+                            ? "bg-whatsapp-tint text-on-whatsapp-tint"
+                            : activeKeyTestCount > 0
+                              ? "bg-warning-tint text-on-warning-tint"
+                              : "bg-danger-tint text-on-danger-tint"
+                      }`}
+                    >
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          keyTestResults.length === 0
+                            ? "bg-slate-400"
+                            : activeKeyTestCount === keyTestResults.length
+                              ? "bg-whatsapp"
+                              : activeKeyTestCount > 0
+                                ? "bg-warning"
+                                : "bg-danger"
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <span>
+                        {keyTestResults.length === 0
+                          ? "Belum Dites"
+                          : `${activeKeyTestCount}/${keyTestResults.length} Aktif`}
+                      </span>
+                    </span>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 rounded-[12px] bg-[var(--bg-surface-muted,theme(colors.light-surface-subtle))] border border-[var(--border-subtle,theme(colors.light-border))]">
+                    <p className="text-[13px] leading-[19px] text-[var(--text-secondary,theme(colors.light-on-surface-muted))] min-w-0">
+                      Tes semua kunci Gemini, OpenRouter, dan FreeAI sekaligus.
+                    </p>
+                    <button
+                      type="button"
+                      disabled={testingKeys || totalSavedKeys === 0}
+                      onClick={() => void handleTestAllKeys()}
+                      className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-[10px] bg-[var(--bg-surface,theme(colors.light-surface))] text-[var(--text-primary,theme(colors.light-on-surface))] border border-[var(--border-subtle,theme(colors.light-border))] text-[13px] font-medium hover:opacity-90 transition-colors shrink-0 whitespace-nowrap disabled:opacity-60 disabled:cursor-not-allowed"
+                    >
+                      <RefreshCw
+                        className={`w-3.5 h-3.5 ${testingKeys ? "animate-spin" : ""}`}
+                        aria-hidden="true"
+                      />
+                      <span>{testingKeys ? "Mengecek..." : "Cek Semua Kunci"}</span>
+                    </button>
+                  </div>
+
+                  {keyTestResults.length > 0 && (
+                    <ul className="border border-[var(--border-subtle,theme(colors.light-border))] rounded-[12px] divide-y divide-[var(--border-subtle,theme(colors.light-border))] bg-[var(--bg-surface,theme(colors.light-surface))] overflow-hidden">
+                      {keyTestResults.map((item) => {
+                        const providerLabel =
+                          item.provider === "gemini"
+                            ? "Gemini"
+                            : item.provider === "openrouter"
+                              ? "OpenRouter"
+                              : "FreeAI";
+                        const pillClass =
+                          item.status === "active"
+                            ? "bg-whatsapp-tint text-on-whatsapp-tint"
+                            : item.status === "rate_limited"
+                              ? "bg-warning-tint text-on-warning-tint"
+                              : item.status === "invalid"
+                                ? "bg-danger-tint text-on-danger-tint"
+                                : "bg-[var(--bg-surface-muted,theme(colors.light-surface-subtle))] text-[var(--text-secondary,theme(colors.light-on-surface-muted))]";
+                        return (
+                          <li
+                            key={`${item.provider}-${item.key}`}
+                            className="px-3.5 py-2 flex items-center justify-between gap-2 text-[12px] leading-[16px]"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="font-medium text-[var(--text-primary,theme(colors.light-on-surface))] shrink-0">
+                                {providerLabel}
+                              </span>
+                              <span className="font-mono tabular-nums text-[var(--text-secondary,theme(colors.light-on-surface-muted))] truncate">
+                                {item.masked}
+                              </span>
+                            </div>
+                            <span
+                              className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] leading-[14px] font-semibold shrink-0 whitespace-nowrap ${pillClass}`}
+                            >
+                              {item.label}
+                            </span>
+                          </li>
+                        );
+                      })}
+                    </ul>
                   )}
                 </div>
+
+                {/* Kunci Gemini */}
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between gap-3">
+                    <label
+                      htmlFor="gemini-api-key"
+                      className="font-title text-[14.5px] leading-[21px] font-semibold text-[var(--text-primary,theme(colors.light-on-surface))]"
+                    >
+                      Kunci Gemini
+                    </label>
+                    <span
+                      role="status"
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[12px] leading-[14px] font-semibold tabular-nums ${
+                        geminiKeys.length > 0
+                          ? "bg-whatsapp-tint text-on-whatsapp-tint"
+                          : "bg-warning-tint text-on-warning-tint"
+                      }`}
+                    >
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          geminiKeys.length > 0 ? "bg-whatsapp" : "bg-warning"
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <span>
+                        {geminiKeys.length > 0
+                          ? `${geminiKeys.length} Kunci Aktif`
+                          : "Belum Diisi"}
+                      </span>
+                    </span>
+                  </div>
+
+                  {geminiKeys.length > 0 && (
+                    <ul className="flex flex-col gap-1.5">
+                      {geminiKeys.map((key) => (
+                        <li
+                          key={key}
+                          className="flex items-center justify-between gap-2 pl-3 pr-1.5 py-1.5 rounded-[8px] bg-[var(--bg-surface-muted,theme(colors.light-surface-subtle))] border border-[var(--border-subtle,theme(colors.light-border))] text-[12px] leading-[16px] text-[var(--text-primary,theme(colors.light-on-surface))]"
+                        >
+                          <span className="font-mono tabular-nums truncate">
+                            {maskApiKey(key)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              saveGeminiKeys(geminiKeys.filter((k) => k !== key));
+                              setGeminiNotice(null);
+                            }}
+                            aria-label={`Hapus kunci ${maskApiKey(key)}`}
+                            title="Hapus kunci"
+                            className="inline-flex items-center justify-center w-7 h-7 rounded-[6px] text-[var(--text-secondary,theme(colors.light-on-surface-muted))] hover:bg-danger-tint hover:text-danger transition-colors shrink-0"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+
+                  <div className="flex items-start gap-2">
+                    <div className="relative flex-1 min-w-0">
+                      <textarea
+                        id="gemini-api-key"
+                        rows={2}
+                        value={geminiDraft}
+                        onChange={(e) => {
+                          setGeminiDraft(e.target.value);
+                          if (geminiNotice) setGeminiNotice(null);
+                        }}
+                        onPaste={(e) => {
+                          const pasted = e.clipboardData.getData("text");
+                          if (/[\s,;]/.test(pasted.trim())) {
+                            e.preventDefault();
+                            handleAddGeminiKeys(pasted);
+                          }
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && !e.shiftKey) {
+                            e.preventDefault();
+                            handleAddGeminiKeys(e.currentTarget.value);
+                          }
+                        }}
+                        placeholder="Tempel satu atau banyak kunci (baris baru, koma, titik koma, atau spasi)"
+                        autoComplete="off"
+                        spellCheck={false}
+                        style={
+                          showGeminiKey
+                            ? undefined
+                            : ({ WebkitTextSecurity: "disc" } as React.CSSProperties)
+                        }
+                        className="w-full px-3.5 py-2 pr-10 rounded-[10px] bg-[var(--bg-surface,theme(colors.light-surface))] border border-[var(--border-subtle,theme(colors.light-border))] text-[14px] leading-[20px] text-[var(--text-primary,theme(colors.light-on-surface))] placeholder:text-[var(--text-secondary,theme(colors.light-on-surface-muted))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary resize-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowGeminiKey((v) => !v)}
+                        aria-label={showGeminiKey ? "Sembunyikan kunci" : "Tampilkan kunci"}
+                        aria-pressed={showGeminiKey}
+                        title={showGeminiKey ? "Sembunyikan kunci" : "Tampilkan kunci"}
+                        className="absolute right-1 top-1.5 inline-flex items-center justify-center w-8 h-8 rounded-[8px] text-[var(--text-secondary,theme(colors.light-on-surface-muted))] hover:bg-[var(--bg-surface-muted,theme(colors.light-surface-subtle))] hover:text-[var(--text-primary,theme(colors.light-on-surface))] transition-colors"
+                      >
+                        {showGeminiKey ? (
+                          <EyeOff className="w-[18px] h-[18px]" aria-hidden="true" />
+                        ) : (
+                          <Eye className="w-[18px] h-[18px]" aria-hidden="true" />
+                        )}
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleAddGeminiKeys()}
+                      className="px-4 py-2 rounded-[10px] bg-primary text-on-primary text-[14px] leading-[20px] font-medium hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary shrink-0"
+                    >
+                      Tambah
+                    </button>
+                  </div>
+
+                  {geminiNotice && (
+                    <p role="status" className="text-[12px] leading-[16px] text-primary font-medium">
+                      {geminiNotice}
+                    </p>
+                  )}
+
+                  <p className="text-[12px] leading-[16px] text-[var(--text-secondary,theme(colors.light-on-surface-muted))]">
+                    Jika satu kunci penuh, sistem otomatis pindah ke kunci berikutnya. Bisa tempel banyak kunci sekaligus (dipisah baris baru, koma, titik koma, atau spasi). Kunci hanya disimpan di browser komputer ini.
+                  </p>
+                  <p className="text-[12px] leading-[16px]">
+                    <a
+                      href="https://aistudio.google.com/apikey"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-primary font-medium hover:underline"
+                    >
+                      Cara buat kunci gratis
+                    </a>
+                  </p>
+                </div>
+
+                {/* Kunci OpenRouter */}
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between gap-3">
+                    <label
+                      htmlFor="openrouter-api-key"
+                      className="font-title text-[14.5px] leading-[21px] font-semibold text-[var(--text-primary,theme(colors.light-on-surface))]"
+                    >
+                      Kunci OpenRouter (Opsional — untuk Chat)
+                    </label>
+                    <span
+                      role="status"
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[12px] leading-[14px] font-semibold tabular-nums ${
+                        openRouterKeys.length > 0
+                          ? "bg-whatsapp-tint text-on-whatsapp-tint"
+                          : "bg-[var(--bg-surface-muted,theme(colors.light-surface-subtle))] text-[var(--text-secondary,theme(colors.light-on-surface-muted))]"
+                      }`}
+                    >
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          openRouterKeys.length > 0 ? "bg-whatsapp" : "bg-slate-400"
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <span>
+                        {openRouterKeys.length > 0
+                          ? `${openRouterKeys.length} Kunci Aktif`
+                          : "Belum Diisi"}
+                      </span>
+                    </span>
+                  </div>
+
+                  {openRouterKeys.length > 0 && (
+                    <ul className="flex flex-col gap-1.5">
+                      {openRouterKeys.map((key) => (
+                        <li
+                          key={key}
+                          className="flex items-center justify-between gap-2 pl-3 pr-1.5 py-1.5 rounded-[8px] bg-[var(--bg-surface-muted,theme(colors.light-surface-subtle))] border border-[var(--border-subtle,theme(colors.light-border))] text-[12px] leading-[16px] text-[var(--text-primary,theme(colors.light-on-surface))]"
+                        >
+                          <span className="font-mono tabular-nums truncate">
+                            {maskApiKey(key)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              saveOpenRouterKeys(
+                                openRouterKeys.filter((k) => k !== key)
+                              );
+                              setOpenRouterNotice(null);
+                            }}
+                            aria-label={`Hapus kunci ${maskApiKey(key)}`}
+                            title="Hapus kunci"
+                            className="inline-flex items-center justify-center w-7 h-7 rounded-[6px] text-[var(--text-secondary,theme(colors.light-on-surface-muted))] hover:bg-danger-tint hover:text-danger transition-colors shrink-0"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+
+                  <div className="flex items-start gap-2">
+                    <div className="relative flex-1 min-w-0">
+                      <textarea
+                        id="openrouter-api-key"
+                        rows={2}
+                        value={openRouterDraft}
+                        onChange={(e) => {
+                          setOpenRouterDraft(e.target.value);
+                          if (openRouterNotice) setOpenRouterNotice(null);
+                        }}
+                        onPaste={(e) => {
+                          const pasted = e.clipboardData.getData("text");
+                          if (/[\s,;]/.test(pasted.trim())) {
+                            e.preventDefault();
+                            handleAddOpenRouterKeys(pasted);
+                          }
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && !e.shiftKey) {
+                            e.preventDefault();
+                            handleAddOpenRouterKeys(e.currentTarget.value);
+                          }
+                        }}
+                        placeholder="Tempel satu atau banyak kunci (baris baru, koma, titik koma, atau spasi)"
+                        autoComplete="off"
+                        spellCheck={false}
+                        style={
+                          showOpenRouterKey
+                            ? undefined
+                            : ({ WebkitTextSecurity: "disc" } as React.CSSProperties)
+                        }
+                        className="w-full px-3.5 py-2 pr-10 rounded-[10px] bg-[var(--bg-surface,theme(colors.light-surface))] border border-[var(--border-subtle,theme(colors.light-border))] text-[14px] leading-[20px] text-[var(--text-primary,theme(colors.light-on-surface))] placeholder:text-[var(--text-secondary,theme(colors.light-on-surface-muted))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary resize-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowOpenRouterKey((v) => !v)}
+                        aria-label={showOpenRouterKey ? "Sembunyikan kunci" : "Tampilkan kunci"}
+                        aria-pressed={showOpenRouterKey}
+                        title={showOpenRouterKey ? "Sembunyikan kunci" : "Tampilkan kunci"}
+                        className="absolute right-1 top-1.5 inline-flex items-center justify-center w-8 h-8 rounded-[8px] text-[var(--text-secondary,theme(colors.light-on-surface-muted))] hover:bg-[var(--bg-surface-muted,theme(colors.light-surface-subtle))] hover:text-[var(--text-primary,theme(colors.light-on-surface))] transition-colors"
+                      >
+                        {showOpenRouterKey ? (
+                          <EyeOff className="w-[18px] h-[18px]" aria-hidden="true" />
+                        ) : (
+                          <Eye className="w-[18px] h-[18px]" aria-hidden="true" />
+                        )}
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleAddOpenRouterKeys()}
+                      className="px-4 py-2 rounded-[10px] bg-primary text-on-primary text-[14px] leading-[20px] font-medium hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary shrink-0"
+                    >
+                      Tambah
+                    </button>
+                  </div>
+
+                  {openRouterNotice && (
+                    <p role="status" className="text-[12px] leading-[16px] text-primary font-medium">
+                      {openRouterNotice}
+                    </p>
+                  )}
+
+                  <p className="text-[12px] leading-[16px] text-[var(--text-secondary,theme(colors.light-on-surface-muted))]">
+                    Dipakai untuk tanya-jawab cepat. Jika satu kunci penuh, sistem otomatis pindah ke kunci berikutnya. Jika kosong, chat otomatis memakai Gemini.
+                  </p>
+                  <p className="text-[12px] leading-[16px]">
+                    <a
+                      href="https://openrouter.ai/keys"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-primary font-medium hover:underline"
+                    >
+                      Buat kunci gratis
+                    </a>
+                  </p>
+                </div>
+
+                {/* Kunci FreeAI */}
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between gap-3">
+                    <label
+                      htmlFor="freeai-api-key"
+                      className="font-title text-[14.5px] leading-[21px] font-semibold text-[var(--text-primary,theme(colors.light-on-surface))]"
+                    >
+                      Kunci FreeAI (Opsional — Cadangan Chat)
+                    </label>
+                    <span
+                      role="status"
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[12px] leading-[14px] font-semibold tabular-nums ${
+                        freeAiKeys.length > 0
+                          ? "bg-whatsapp-tint text-on-whatsapp-tint"
+                          : "bg-[var(--bg-surface-muted,theme(colors.light-surface-subtle))] text-[var(--text-secondary,theme(colors.light-on-surface-muted))]"
+                      }`}
+                    >
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          freeAiKeys.length > 0 ? "bg-whatsapp" : "bg-slate-400"
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <span>
+                        {freeAiKeys.length > 0
+                          ? `${freeAiKeys.length} Kunci Aktif`
+                          : "Opsional"}
+                      </span>
+                    </span>
+                  </div>
+
+                  {freeAiKeys.length > 0 && (
+                    <ul className="flex flex-col gap-1.5">
+                      {freeAiKeys.map((key) => (
+                        <li
+                          key={key}
+                          className="flex items-center justify-between gap-2 pl-3 pr-1.5 py-1.5 rounded-[8px] bg-[var(--bg-surface-muted,theme(colors.light-surface-subtle))] border border-[var(--border-subtle,theme(colors.light-border))] text-[12px] leading-[16px] text-[var(--text-primary,theme(colors.light-on-surface))]"
+                        >
+                          <span className="font-mono tabular-nums truncate">
+                            {maskApiKey(key)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              saveFreeAiKeys(freeAiKeys.filter((k) => k !== key));
+                              setFreeAiNotice(null);
+                            }}
+                            aria-label={`Hapus kunci ${maskApiKey(key)}`}
+                            title="Hapus kunci"
+                            className="inline-flex items-center justify-center w-7 h-7 rounded-[6px] text-[var(--text-secondary,theme(colors.light-on-surface-muted))] hover:bg-danger-tint hover:text-danger transition-colors shrink-0"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+
+                  <div className="flex items-start gap-2">
+                    <div className="relative flex-1 min-w-0">
+                      <textarea
+                        id="freeai-api-key"
+                        rows={2}
+                        value={freeAiDraft}
+                        onChange={(e) => {
+                          setFreeAiDraft(e.target.value);
+                          if (freeAiNotice) setFreeAiNotice(null);
+                        }}
+                        onPaste={(e) => {
+                          const pasted = e.clipboardData.getData("text");
+                          if (/[\s,;]/.test(pasted.trim())) {
+                            e.preventDefault();
+                            handleAddFreeAiKeys(pasted);
+                          }
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && !e.shiftKey) {
+                            e.preventDefault();
+                            handleAddFreeAiKeys(e.currentTarget.value);
+                          }
+                        }}
+                        placeholder="Tempel satu atau banyak kunci (baris baru, koma, titik koma, atau spasi)"
+                        autoComplete="off"
+                        spellCheck={false}
+                        style={
+                          showFreeAiKey
+                            ? undefined
+                            : ({ WebkitTextSecurity: "disc" } as React.CSSProperties)
+                        }
+                        className="w-full px-3.5 py-2 pr-10 rounded-[10px] bg-[var(--bg-surface,theme(colors.light-surface))] border border-[var(--border-subtle,theme(colors.light-border))] text-[14px] leading-[20px] text-[var(--text-primary,theme(colors.light-on-surface))] placeholder:text-[var(--text-secondary,theme(colors.light-on-surface-muted))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary resize-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowFreeAiKey((v) => !v)}
+                        aria-label={showFreeAiKey ? "Sembunyikan kunci" : "Tampilkan kunci"}
+                        aria-pressed={showFreeAiKey}
+                        title={showFreeAiKey ? "Sembunyikan kunci" : "Tampilkan kunci"}
+                        className="absolute right-1 top-1.5 inline-flex items-center justify-center w-8 h-8 rounded-[8px] text-[var(--text-secondary,theme(colors.light-on-surface-muted))] hover:bg-[var(--bg-surface-muted,theme(colors.light-surface-subtle))] hover:text-[var(--text-primary,theme(colors.light-on-surface))] transition-colors"
+                      >
+                        {showFreeAiKey ? (
+                          <EyeOff className="w-[18px] h-[18px]" aria-hidden="true" />
+                        ) : (
+                          <Eye className="w-[18px] h-[18px]" aria-hidden="true" />
+                        )}
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleAddFreeAiKeys()}
+                      className="px-4 py-2 rounded-[10px] bg-primary text-on-primary text-[14px] leading-[20px] font-medium hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary shrink-0"
+                    >
+                      Tambah
+                    </button>
+                  </div>
+
+                  {freeAiNotice && (
+                    <p role="status" className="text-[12px] leading-[16px] text-primary font-medium">
+                      {freeAiNotice}
+                    </p>
+                  )}
+
+                  <p className="text-[12px] leading-[16px] text-[var(--text-secondary,theme(colors.light-on-surface-muted))]">
+                    Dipakai otomatis jika OpenRouter penuh atau kosong. Hindari mengirim data rahasia.
+                  </p>
+                  <p className="text-[12px] leading-[16px]">
+                    <a
+                      href="https://www.freeai.com/"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-primary font-medium hover:underline"
+                    >
+                      Buat kunci gratis
+                    </a>
+                  </p>
+                </div>
               </div>
-            </div>
-          )}
+            )}
+
+            {/* 4. DATA & RIWAYAT */}
+            {category === "data" && (
+              <div className="flex flex-col gap-4">
+                <div className="bg-[var(--bg-surface-muted,theme(colors.light-surface-subtle))] border border-[var(--border-subtle,theme(colors.light-border))] rounded-[12px] p-4 flex items-center gap-3">
+                  <div className="w-9 h-9 rounded-[10px] bg-primary-tint text-primary flex items-center justify-center shrink-0">
+                    <Database className="w-[18px] h-[18px]" aria-hidden="true" />
+                  </div>
+                  <div className="flex flex-col gap-0.5">
+                    <span className="text-[14px] leading-[20px] font-semibold text-[var(--text-primary,theme(colors.light-on-surface))] tabular-nums">
+                      {historyCount} riwayat evaluasi &bull; {scripts.length} file skrip tersimpan di browser ini
+                    </span>
+                    <span className="text-[12px] leading-[16px] text-[var(--text-secondary,theme(colors.light-on-surface-muted))]">
+                      Semua data tersimpan lokal di perangkat ini dan tidak dibagikan ke tempat lain.
+                    </span>
+                  </div>
+                </div>
+
+                <div className="bg-[var(--bg-surface,theme(colors.light-surface))] border border-[var(--border-subtle,theme(colors.light-border))] rounded-[12px] divide-y divide-[var(--border-subtle,theme(colors.light-border))] overflow-hidden">
+                  {/* Hapus Riwayat Chat */}
+                  <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex flex-col gap-0.5">
+                      <span className="text-[14px] leading-[20px] font-medium text-[var(--text-primary,theme(colors.light-on-surface))]">
+                        Hapus Riwayat Chat
+                      </span>
+                      <span className="text-[12px] leading-[16px] text-[var(--text-secondary,theme(colors.light-on-surface-muted))]">
+                        Menghapus seluruh daftar evaluasi dan tanya-jawab di perangkat ini.
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {confirmClearHistory ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmClearHistory(false)}
+                            className="px-3 py-1.5 rounded-[10px] bg-[var(--bg-surface,theme(colors.light-surface))] text-[var(--text-secondary,theme(colors.light-on-surface-muted))] border border-[var(--border-subtle,theme(colors.light-border))] text-[12px] font-medium hover:opacity-90"
+                          >
+                            Batal
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onClearHistory();
+                              setHistoryCount(0);
+                              setConfirmClearHistory(false);
+                            }}
+                            className="px-3 py-1.5 rounded-[10px] bg-danger text-on-danger text-[12px] font-medium hover:opacity-95"
+                          >
+                            Yakin Hapus
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmClearHistory(true)}
+                          className="px-3.5 py-1.5 rounded-[10px] bg-[var(--bg-surface,theme(colors.light-surface))] text-danger border border-[var(--border-subtle,theme(colors.light-border))] text-[12.5px] leading-[18px] font-medium hover:bg-danger-tint hover:border-danger transition-colors whitespace-nowrap"
+                        >
+                          Hapus Riwayat Chat
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Hapus Semua Skrip */}
+                  <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex flex-col gap-0.5">
+                      <span className="text-[14px] leading-[20px] font-medium text-[var(--text-primary,theme(colors.light-on-surface))]">
+                        Hapus Semua Skrip
+                      </span>
+                      <span className="text-[12px] leading-[16px] text-[var(--text-secondary,theme(colors.light-on-surface-muted))]">
+                        Menghapus seluruh file panduan dan skrip roleplay yang sudah diunggah.
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {confirmClearScripts ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmClearScripts(false)}
+                            className="px-3 py-1.5 rounded-[10px] bg-[var(--bg-surface,theme(colors.light-surface))] text-[var(--text-secondary,theme(colors.light-on-surface-muted))] border border-[var(--border-subtle,theme(colors.light-border))] text-[12px] font-medium hover:opacity-90"
+                          >
+                            Batal
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onClearAllScripts();
+                              setConfirmClearScripts(false);
+                            }}
+                            className="px-3 py-1.5 rounded-[10px] bg-danger text-on-danger text-[12px] font-medium hover:opacity-95"
+                          >
+                            Yakin Hapus
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmClearScripts(true)}
+                          className="px-3.5 py-1.5 rounded-[10px] bg-[var(--bg-surface,theme(colors.light-surface))] text-danger border border-[var(--border-subtle,theme(colors.light-border))] text-[12.5px] leading-[18px] font-medium hover:bg-danger-tint hover:border-danger transition-colors whitespace-nowrap"
+                        >
+                          Hapus Semua Skrip
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Compact Modal Footer */}
-        <footer className="px-6 py-3 bg-light-surface-subtle border-t border-light-border flex items-center justify-between gap-3 shrink-0">
-          <span className="text-[12px] leading-[16px] font-medium text-light-on-surface-muted">
-            {activeTab === "skrip"
+        <footer className="px-5 sm:px-6 py-3 bg-[var(--bg-sidebar,theme(colors.light-surface-subtle))] border-t border-[var(--border-subtle,theme(colors.light-border))] flex items-center justify-between gap-3 shrink-0">
+          <span className="text-[12px] leading-[16px] text-[var(--text-secondary,theme(colors.light-on-surface-muted))]">
+            {category === "skrip"
               ? "Semua file tersimpan otomatis di browser ini."
               : "Pengaturan tersimpan otomatis di browser ini."}
           </span>
