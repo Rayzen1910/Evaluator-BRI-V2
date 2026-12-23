@@ -81,6 +81,15 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       payload = { error: rawText || "Unexpected upstream response" };
     }
 
+    // Teruskan Retry-After hulu agar klien dapat menghormati batas laju.
+    const retryAfter =
+      typeof upstreamRes.headers?.get === "function"
+        ? upstreamRes.headers.get("retry-after")
+        : null;
+    if (retryAfter && typeof res.setHeader === "function") {
+      res.setHeader("Retry-After", retryAfter);
+    }
+
     return res.status(upstreamRes.status).json(payload);
   } catch {
     return res.status(502).json({ error: "Failed to reach FreeAI upstream service" });

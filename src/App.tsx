@@ -36,6 +36,12 @@ import {
   formatWhatsAppSummary,
   getGroupForTimestamp,
 } from "./utils/formatters";
+import {
+  ApiFailureBanner,
+  ApiKeyBanner,
+  type ApiFailureKind,
+} from "./components/ApiKeyBanner";
+import { getApiErrorKind } from "./services/apiErrors";
 import { Sidebar } from "./components/Sidebar";
 import { EvaluationCard } from "./components/EvaluationCard";
 import { RichTextWithTimestamps } from "./components/RichTextWithTimestamps";
@@ -142,6 +148,9 @@ export default function App() {
 
   const [modalOpen, setModalOpen] = useState(false);
   const [modalTab, setModalTab] = useState<"skrip" | "pengaturan">("skrip");
+  const [apiKeyBannerDismissed, setApiKeyBannerDismissed] = useState(false);
+  const [settingsCategoryRequest, setSettingsCategoryRequest] =
+    useState<"kunci" | null>(null);
   const [geminiCheckOpen, setGeminiCheckOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -164,6 +173,37 @@ export default function App() {
   } | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [noticeBanner, setNoticeBanner] = useState<string | null>(null);
+  // Satu notifikasi kegagalan API dalam satu waktu (mencegah duplikat):
+  // kuota semua kunci habis, atau API Key tidak valid tanpa alternatif.
+  const [apiFailure, setApiFailure] = useState<ApiFailureKind | null>(null);
+  const retryContextRef = useRef<{
+    type: "eval" | "followup";
+    sessionId: string | null;
+  } | null>(null);
+
+  const openApiSettings = () => {
+    setModalTab("pengaturan");
+    setSettingsCategoryRequest("kunci");
+    setModalOpen(true);
+  };
+
+  /** Petakan galat akhir ke banner kegagalan API; true bila banner ditampilkan. */
+  const applyApiFailure = (err: unknown, type: "eval" | "followup"): boolean => {
+    const kind = getApiErrorKind(err);
+    if (kind === "QUOTA_EXHAUSTED") {
+      retryContextRef.current = {
+        type,
+        sessionId: type === "followup" ? activeSessionId : null,
+      };
+      setApiFailure("QUOTA_EXHAUSTED");
+      return true;
+    }
+    if (kind === "INVALID_KEY" || kind === "PERMISSION_OR_BILLING_ERROR") {
+      setApiFailure("INVALID_KEY");
+      return true;
+    }
+    return false;
+  };
 
   const [headerWaCopied, setHeaderWaCopied] = useState(false);
   const [cardWaCopied, setCardWaCopied] = useState(false);
@@ -317,6 +357,42 @@ export default function App() {
   );
   const hasDirectKey = geminiApiKeys.length > 0;
   const canEvaluate = hasDirectKey;
+  const showApiKeyBanner = !canEvaluate && !apiKeyBannerDismissed;
+
+  // A key being added clears any earlier dismissal, so removing it again
+  // in the same session surfaces the banner once more.
+  useEffect(() => {
+    if (hasDirectKey) {
+      setApiKeyBannerDismissed(false);
+    }
+  }, [hasDirectKey]);
+
+  // Konfigurasi API Key berubah (mis. diperbaiki di Pengaturan): banner
+  // kegagalan lama tidak lagi relevan.
+  const apiKeysFingerprint = useMemo(
+    () =>
+      [
+        ...geminiApiKeys,
+        ...openRouterApiKeys.map((k) => `or:${k}`),
+        ...freeAiApiKeys.map((k) => `fa:${k}`),
+      ].join("\n"),
+    [geminiApiKeys, openRouterApiKeys, freeAiApiKeys]
+  );
+  const firstFingerprintRef = useRef(apiKeysFingerprint);
+  useEffect(() => {
+    if (firstFingerprintRef.current === apiKeysFingerprint) return;
+    firstFingerprintRef.current = apiKeysFingerprint;
+    setApiFailure(null);
+  }, [apiKeysFingerprint]);
+
+  const handleDismissApiKeyBanner = () => {
+    setApiKeyBannerDismissed(true);
+    window.requestAnimationFrame(() => {
+      document
+        .getElementById("composer-input")
+        ?.focus({ preventScroll: true });
+    });
+  };
   const localHealth: HealthStatus = useMemo(
     () => ({
       ok: hasDirectKey,
@@ -442,6 +518,7 @@ export default function App() {
 
     setErrorBanner(null);
     setNoticeBanner(null);
+    setApiFailure(null);
 
     // If inside an active session AND no new media attached -> send follow-up Q&A
     if (activeSession && !attachedFile) {
@@ -574,7 +651,7 @@ export default function App() {
         setComposerText(userText);
         if (controller.signal.aborted || isAbortError(err)) {
           setNoticeBanner("Proses dihentikan.");
-        } else {
+        } else if (!applyApiFailure(err, "followup")) {
           setErrorBanner(
             err instanceof Error
               ? err.message
@@ -702,7 +779,7 @@ export default function App() {
       setAttachedDuration(durToSend);
       if (controller.signal.aborted || isAbortError(err)) {
         setNoticeBanner("Proses dihentikan.");
-      } else {
+      } else if (!applyApiFailure(err, "eval")) {
         setErrorBanner(
           err instanceof Error
             ? err.message
@@ -714,6 +791,24 @@ export default function App() {
       setPendingTurn(null);
       setSubmitting(false);
     }
+  };
+
+  // Selalu pegang handleSubmit terbaru agar "Coba lagi" memakai state hasil
+  // kegagalan (teks/lampiran yang dipulihkan) dan sesi yang benar.
+  const handleSubmitRef = useRef(handleSubmit);
+  handleSubmitRef.current = handleSubmit;
+
+  const handleRetryApiFailure = () => {
+    setApiFailure(null);
+    const ctx = retryContextRef.current;
+    if (ctx?.type === "followup" && ctx.sessionId && ctx.sessionId !== activeSessionId) {
+      setActiveSessionId(ctx.sessionId);
+    } else if (ctx?.type === "eval" && activeSession) {
+      setActiveSessionId(null);
+    }
+    window.setTimeout(() => {
+      void handleSubmitRef.current();
+    }, 50);
   };
 
   const geminiCheckPrompt = useMemo(() => {
@@ -739,6 +834,7 @@ export default function App() {
         onSelectSession={(id) => {
           setActiveSessionId(id);
           setErrorBanner(null);
+          setApiFailure(null);
         }}
         onTogglePinSession={handleTogglePinSession}
         onRenameSession={handleRenameSession}
@@ -843,26 +939,21 @@ export default function App() {
             </div>
           )}
 
-          {!canEvaluate && (
-            <div
-              role="status"
-              className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-[12px] bg-warning-tint border border-warning/20 text-on-warning-tint text-[13px] leading-[20px]"
-            >
-              <span>
-                Kunci Gemini belum diisi, jadi penilaian belum dapat dimulai.
-                Silakan isi Kunci Gemini di Pengaturan terlebih dahulu.
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  setModalTab("pengaturan");
-                  setModalOpen(true);
-                }}
-                className="font-medium text-primary hover:underline whitespace-nowrap"
-              >
-                Buka Pengaturan
-              </button>
-            </div>
+          {showApiKeyBanner && (
+            <ApiKeyBanner
+              onConfigure={openApiSettings}
+              onDismiss={handleDismissApiKeyBanner}
+            />
+          )}
+
+          {/* Kagagalan API setelah semua alternatif habis. Banner "AI belum
+              terhubung" (tanpa kunci sama sekali) tetap didahulukan. */}
+          {apiFailure && !showApiKeyBanner && (
+            <ApiFailureBanner
+              kind={apiFailure}
+              onConfigure={openApiSettings}
+              onRetry={handleRetryApiFailure}
+            />
           )}
 
           {!activeSession && !pendingTurn ? (
@@ -1304,7 +1395,11 @@ export default function App() {
         health={localHealth}
         checkingHealth={false}
         onTabChange={setModalTab}
-        onClose={() => setModalOpen(false)}
+        settingsCategoryRequest={settingsCategoryRequest}
+        onClose={() => {
+          setModalOpen(false);
+          setSettingsCategoryRequest(null);
+        }}
         onAddScripts={(newScripts) => setScripts((prev) => [...newScripts, ...prev])}
         onToggleScriptActive={(id) =>
           setScripts((prev) =>

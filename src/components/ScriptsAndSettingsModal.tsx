@@ -73,6 +73,7 @@ interface ScriptsAndSettingsModalProps {
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onClearHistory: () => void;
   onCheckHealth: () => void;
+  settingsCategoryRequest?: "kunci" | null;
 }
 
 export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = ({
@@ -88,6 +89,7 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
   onClearAllScripts,
   onUpdateSettings,
   onClearHistory,
+  settingsCategoryRequest,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
@@ -267,9 +269,11 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
 
   useEffect(() => {
     if (open) {
-      setMobileView(activeTab === "skrip" ? "detail" : "menu");
+      setMobileView(
+        activeTab === "skrip" || settingsCategoryRequest ? "detail" : "menu"
+      );
       if (activeTab !== "skrip") {
-        setSubCategory("umum");
+        setSubCategory(settingsCategoryRequest ?? "umum");
       }
       setGeminiDraft("");
       setOpenRouterDraft("");

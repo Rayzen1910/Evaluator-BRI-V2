@@ -4,6 +4,13 @@ import type {
   EvaluationResult,
   EvaluationSession,
 } from "../types";
+import {
+  ApiServiceError,
+  classifyApiError,
+  isKeyUnusableKind,
+  type ApiErrorKind,
+  type ClassifiedApiError,
+} from "./apiErrors";
 
 /** Urutan model yang dicoba bergantian saat layanan sedang sibuk. */
 export const GEMINI_MODEL_CHAIN = [
@@ -57,6 +64,10 @@ const MSG_BAD_REQUEST =
   "Maaf, data yang dikirim belum dapat diproses. Silakan periksa kembali berkas atau catatan Anda, lalu coba lagi.";
 const MSG_GENERIC =
   "Maaf, proses belum berhasil. Silakan coba lagi sebentar lagi.";
+export const MSG_QUOTA_EXHAUSTED =
+  "Semua API Key yang dikonfigurasi sedang mengalami batas penggunaan. Evaluasi belum bisa dilanjutkan. Silakan periksa kuota atau coba kembali nanti.";
+/** Tunggu maks. Retry-After provider untuk batas laju sesaat sebelum mencoba lagi sekali. */
+const MAX_RATE_LIMIT_WAIT_MS = 10_000;
 const MSG_EMPTY_RESULT =
   "Maaf, hasil penilaian belum berhasil didapatkan. Silakan coba lagi.";
 const MSG_FILE_NOT_READY =
@@ -143,37 +154,131 @@ function isTimeoutError(err: unknown): boolean {
   );
 }
 
-/** Kesalahan kunci/izin: berhenti sekarang, jangan ganti cara. */
-function isAuthError(err: unknown): boolean {
-  const status = errorStatus(err);
-  const text = errorText(err);
-  if (status === 401 || status === 403) return true;
-  return /api[_ ]?key.*(invalid|permission)|invalid.*api[_ ]?key|PERMISSION_DENIED|UNAUTHENTICATED|api_key_invalid/i.test(
-    text
-  );
+/**
+ * Klasifikasi terpusat (lihat apiErrors.ts): status + kode/badan provider.
+ * 429 polos = RATE_LIMITED, bukan otomatis kuota habis.
+ */
+function classifiedError(err: unknown): ClassifiedApiError {
+  if (err instanceof ApiServiceError) {
+    return {
+      kind: err.kind,
+      status: err.status,
+      providerCode: err.providerCode,
+      retryAfterMs: err.retryAfterMs,
+    };
+  }
+  return classifyApiError(err);
 }
 
-/** Layanan sibuk/penuh: langsung ganti ke cara berikutnya. */
+/** Kesalahan kunci/izin: berhenti pada kunci ini, jangan ganti model di kunci yang sama. */
+function isAuthError(err: unknown): boolean {
+  return isKeyUnusableKind(classifiedError(err).kind);
+}
+
+/** Layanan sibuk/penuh/kuota: boleh dicoba dengan cara lain yang belum terlarang. */
 function isRetryableError(err: unknown): boolean {
   if (isTimeoutError(err)) return true;
-  const status = errorStatus(err);
-  if (status === 503 || status === 429) return true;
-  const text = errorText(err);
+  const kind = classifiedError(err).kind;
   return (
-    /high demand|overloaded|overload|unavailable|resource_exhausted|rate.?limit|too many requests|quota/i.test(
-      text
-    ) || /\b503\b|\b429\b/.test(text)
+    kind === "RATE_LIMITED" ||
+    kind === "QUOTA_EXHAUSTED" ||
+    kind === "SERVICE_UNAVAILABLE" ||
+    kind === "NETWORK_ERROR"
   );
 }
 
-function toPlainError(err: unknown): Error {
-  const status = errorStatus(err);
-  if (isAuthError(err)) return new Error(MSG_KEY_INVALID);
-  if (status === 400) return new Error(MSG_BAD_REQUEST);
-  if (isRetryableError(err)) return new Error(MSG_BUSY_FINAL);
-  const plain = new Error(MSG_GENERIC);
+function friendlyMessageForKind(kind: ApiErrorKind, status?: number): string {
+  switch (kind) {
+    case "INVALID_KEY":
+    case "PERMISSION_OR_BILLING_ERROR":
+      return MSG_KEY_INVALID;
+    case "QUOTA_EXHAUSTED":
+      return MSG_QUOTA_EXHAUSTED;
+    case "RATE_LIMITED":
+    case "SERVICE_UNAVAILABLE":
+    case "NETWORK_ERROR":
+      return MSG_BUSY_FINAL;
+    default:
+      return status === 400 ? MSG_BAD_REQUEST : MSG_GENERIC;
+  }
+}
+
+/** Ubah galat mentah apa pun menjadi ApiServiceError ramah (tanpa detail provider). */
+function toApiServiceError(err: unknown): ApiServiceError {
+  if (err instanceof ApiServiceError) return err;
+  const classified = classifyApiError(err);
+  const plain = new ApiServiceError(
+    friendlyMessageForKind(classified.kind, classified.status),
+    classified
+  );
   (plain as { cause?: unknown }).cause = err;
   return plain;
+}
+
+function toPlainError(err: unknown): ApiServiceError {
+  return toApiServiceError(err);
+}
+
+/**
+ * Bangun galat ramah dari respons HTTP provider (fetch): klasifikasi dari
+ * status + badan + Retry-After, pesan sesuai provider. Badan mentah tidak
+ * pernah diteruskan ke UI.
+ */
+function providerErrorFromResponse(
+  status: number,
+  bodyText: string,
+  retryAfter: string | null,
+  messages: { invalid: string; busy: string; network: string }
+): ApiServiceError {
+  const classified = classifyApiError(null, {
+    status,
+    bodyText,
+    retryAfter,
+  });
+  const message =
+    classified.kind === "INVALID_KEY" ||
+    classified.kind === "PERMISSION_OR_BILLING_ERROR"
+      ? messages.invalid
+      : classified.kind === "QUOTA_EXHAUSTED" ||
+          classified.kind === "RATE_LIMITED" ||
+          classified.kind === "SERVICE_UNAVAILABLE"
+        ? messages.busy
+        : classified.kind === "NETWORK_ERROR"
+          ? messages.network
+          : messages.network;
+  return new ApiServiceError(message, classified);
+}
+
+/** Apakah kunci ini harus ditinggalkan demi kunci provider yang sama berikutnya? */
+function shouldRotateProviderKey(kind: ApiErrorKind): boolean {
+  return (
+    isKeyUnusableKind(kind) ||
+    kind === "QUOTA_EXHAUSTED" ||
+    kind === "RATE_LIMITED" ||
+    kind === "SERVICE_UNAVAILABLE"
+  );
+}
+
+/**
+ * Jenis akhir satu rangkaian percobaan: semua kunci kuota → kuota; campuran
+ * invalid/permission/kuota tanpa alternatif tersisa → invalid; selain itu
+ * jenis galat terakhir.
+ */
+function dominantFinalKind(kinds: ApiErrorKind[], lastError: unknown): ApiErrorKind {
+  if (kinds.length > 0 && kinds.every((k) => k === "QUOTA_EXHAUSTED")) {
+    return "QUOTA_EXHAUSTED";
+  }
+  if (
+    kinds.length > 0 &&
+    kinds.every(
+      (k) =>
+        k === "INVALID_KEY" || k === "PERMISSION_OR_BILLING_ERROR" || k === "QUOTA_EXHAUSTED"
+    ) &&
+    kinds.some((k) => k === "INVALID_KEY" || k === "PERMISSION_OR_BILLING_ERROR")
+  ) {
+    return "INVALID_KEY";
+  }
+  return classifiedError(lastError).kind;
 }
 
 function withTimeout<T>(work: Promise<T>, timeoutMs: number): Promise<T> {
@@ -198,6 +303,7 @@ export async function callWithModelFallback<T>(
 ): Promise<CallWithModelFallbackResult<T>> {
   const perModelTimeoutMs = options?.perModelTimeoutMs ?? DEFAULT_TIMEOUT_MS;
   let lastError: unknown;
+  let rateLimitWaited = false;
 
   for (let i = 0; i < GEMINI_MODEL_CHAIN.length; i++) {
     const model = GEMINI_MODEL_CHAIN[i];
@@ -207,19 +313,59 @@ export async function callWithModelFallback<T>(
     } catch (err) {
       lastError = err;
       const isLast = i === GEMINI_MODEL_CHAIN.length - 1;
+      const classified = classifiedError(err);
 
-      // Kunci tidak valid / data ditolak: berhenti, tidak perlu ganti cara.
-      if (isAuthError(err) || errorStatus(err) === 400) {
-        throw toPlainError(err);
+      // Kunci tidak valid/izin: berhenti, jangan buang percobaan pada kunci ini.
+      if (isKeyUnusableKind(classified.kind)) {
+        throw toApiServiceError(err);
+      }
+      // Data ditolak (400 non-kunci): berhenti.
+      if (classified.kind === "UNKNOWN_ERROR" && classifiedError(err).status === 400) {
+        throw toApiServiceError(err);
       }
 
-      if (isRetryableError(err)) {
-        if (isLast) throw new Error(MSG_BUSY_FINAL);
+      // Kuota model ini habis: tiap model dicoba tepat sekali, lalu berhenti.
+      if (classified.kind === "QUOTA_EXHAUSTED") {
+        if (isLast) throw toApiServiceError(err);
         options?.onStatus?.(MSG_BUSY_RETRYING);
         continue;
       }
 
-      throw toPlainError(err);
+      // Batas laju sesaat: model lain dulu; di model terakhir hormati
+      // Retry-After (sekali, terbatas) sebelum menyerah.
+      if (classified.kind === "RATE_LIMITED") {
+        if (!isLast) {
+          options?.onStatus?.(MSG_BUSY_RETRYING);
+          continue;
+        }
+        const waitMs = classified.retryAfterMs;
+        if (
+          !rateLimitWaited &&
+          waitMs !== undefined &&
+          waitMs >= 0 &&
+          waitMs <= MAX_RATE_LIMIT_WAIT_MS
+        ) {
+          rateLimitWaited = true;
+          if (waitMs > 0) await sleep(waitMs);
+          i--;
+          continue;
+        }
+        throw toApiServiceError(err);
+      }
+
+      if (
+        classified.kind === "SERVICE_UNAVAILABLE" ||
+        classified.kind === "NETWORK_ERROR" ||
+        isTimeoutError(err)
+      ) {
+        if (!isLast) {
+          options?.onStatus?.(MSG_BUSY_RETRYING);
+          continue;
+        }
+        throw toApiServiceError(err);
+      }
+
+      throw toApiServiceError(err);
     }
   }
 
@@ -308,13 +454,7 @@ function resolveFreeAiApiKeys(params: {
   return keys;
 }
 
-/** Batas pemakaian per kunci: ganti kunci berikutnya, bukan model. */
-function isQuotaOrRateLimitError(err: unknown): boolean {
-  if (errorStatus(err) === 429) return true;
-  return /rate.?limit|too many requests|quota|resource_exhausted/i.test(
-    errorText(err)
-  );
-}
+
 
 interface CallWithKeyAndModelOptions {
   perModelTimeoutMs?: number;
@@ -335,8 +475,13 @@ async function callWithKeyAndModelFallback<T>(
 ): Promise<{ result: T; modelUsed: string; keyUsed: string }> {
   const perModelTimeoutMs = options?.perModelTimeoutMs ?? DEFAULT_TIMEOUT_MS;
   let lastError: unknown;
+  // Kunci yang sudah ditandai tidak dapat dipakai dalam proses ini tidak
+  // pernah dicoba lagi (index-based, tanpa menyimpan isi kunci).
+  const deadKeyKinds = new Map<number, ApiErrorKind>();
+  const rateLimitWaited = new Set<string>();
 
   for (let keyIndex = 0; keyIndex < keys.length; keyIndex++) {
+    if (deadKeyKinds.has(keyIndex)) continue;
     if (options?.signal?.aborted) throw new Error(MSG_CANCELLED);
     const key = keys[keyIndex];
     const hasNextKey = keyIndex < keys.length - 1;
@@ -357,24 +502,28 @@ async function callWithKeyAndModelFallback<T>(
           throw new Error(MSG_CANCELLED);
         }
 
-        if (isAuthError(err)) {
+        const classified = classifiedError(err);
+        const kind = classified.kind;
+
+        // Kunci invalid/izin atau kuota habis: kunci ini mati untuk proses
+        // ini — langsung kunci berikutnya, tanpa model lain di kunci sama.
+        if (isKeyUnusableKind(kind) || kind === "QUOTA_EXHAUSTED") {
+          deadKeyKinds.set(keyIndex, kind);
           if (hasNextKey) {
             options?.onStatus?.(
-              `Kuota kunci #${keyIndex + 1} penuh, lanjut pakai kunci #${keyIndex + 2} (${currentModelName})...`
+              `Kunci #${keyIndex + 1} belum bisa dipakai, lanjut pakai kunci #${keyIndex + 2} (${currentModelName})...`
             );
-            break;
           }
-          throw toPlainError(err);
+          break;
         }
-        if (errorStatus(err) === 400) throw toPlainError(err);
+        if (kind === "UNKNOWN_ERROR" && classified.status === 400) {
+          throw toApiServiceError(err);
+        }
 
-        if (isRetryableError(err)) {
-          if (isQuotaOrRateLimitError(err) && hasNextKey) {
-            options?.onStatus?.(
-              `Kuota kunci #${keyIndex + 1} penuh, lanjut pakai kunci #${keyIndex + 2} (${currentModelName})...`
-            );
-            break;
-          }
+        // Batas laju sesaat: model lain dulu (kuota bisa per-model); kunci
+        // berikutnya setelah model habis; di kunci terakhir hormati
+        // Retry-After sekali bila singkat.
+        if (kind === "RATE_LIMITED") {
           if (!isLastModel) {
             options?.onStatus?.(
               `${currentModelName} lagi padat, pindah ke ${nextModelName} ya...`
@@ -383,19 +532,58 @@ async function callWithKeyAndModelFallback<T>(
           }
           if (hasNextKey) {
             options?.onStatus?.(
-              `Kuota kunci #${keyIndex + 1} penuh, lanjut pakai kunci #${keyIndex + 2} (${friendlyModelName(GEMINI_MODEL_CHAIN[0])})...`
+              `Kunci #${keyIndex + 1} lagi padat, lanjut pakai kunci #${keyIndex + 2} (${friendlyModelName(GEMINI_MODEL_CHAIN[0])})...`
             );
             break;
           }
-          throw new Error(MSG_BUSY_FINAL);
+          const waitKey = `${keyIndex}:${model}`;
+          const waitMs = classified.retryAfterMs;
+          if (
+            !rateLimitWaited.has(waitKey) &&
+            waitMs !== undefined &&
+            waitMs >= 0 &&
+            waitMs <= MAX_RATE_LIMIT_WAIT_MS
+          ) {
+            rateLimitWaited.add(waitKey);
+            if (waitMs > 0) await sleep(waitMs, options?.signal);
+            i--;
+            continue;
+          }
+          throw toApiServiceError(err);
         }
 
-        throw toPlainError(err);
+        if (
+          kind === "SERVICE_UNAVAILABLE" ||
+          kind === "NETWORK_ERROR" ||
+          isTimeoutError(err)
+        ) {
+          if (!isLastModel) {
+            options?.onStatus?.(
+              `${currentModelName} lagi padat, pindah ke ${nextModelName} ya...`
+            );
+            continue;
+          }
+          if (hasNextKey) {
+            options?.onStatus?.(
+              `Kunci #${keyIndex + 1} lagi sibuk, lanjut pakai kunci #${keyIndex + 2} (${friendlyModelName(GEMINI_MODEL_CHAIN[0])})...`
+            );
+            break;
+          }
+          throw toApiServiceError(err);
+        }
+
+        throw toApiServiceError(err);
       }
     }
   }
 
-  throw toPlainError(lastError);
+  const finalKind = dominantFinalKind([...deadKeyKinds.values()], lastError);
+  throw new ApiServiceError(friendlyMessageForKind(finalKind, classifiedError(lastError).status), {
+    kind: finalKind,
+    status: classifiedError(lastError).status,
+    providerCode: classifiedError(lastError).providerCode,
+    retryAfterMs: classifiedError(lastError).retryAfterMs,
+  });
 }
 
 function createClient(apiKey: string): GoogleGenAI {
@@ -795,8 +983,11 @@ export async function evaluateRoleplayDirect(
     params.media && !useFileApi ? await blobToBase64(params.media) : undefined;
   const perModelTimeoutMs = params.perModelTimeoutMs ?? EVALUATE_TIMEOUT_MS;
   let lastError: unknown;
+  const deadKeyKinds = new Map<number, ApiErrorKind>();
+  const rateLimitWaited = new Set<string>();
 
   for (let keyIndex = 0; keyIndex < apiKeys.length; keyIndex++) {
+    if (deadKeyKinds.has(keyIndex)) continue;
     const key = apiKeys[keyIndex];
     const hasNextKey = keyIndex < apiKeys.length - 1;
     const ai = createClient(key);
@@ -875,24 +1066,24 @@ export async function evaluateRoleplayDirect(
             throw new Error(MSG_CANCELLED);
           }
 
-          if (isAuthError(err)) {
+          const classified = classifiedError(err);
+          const kind = classified.kind;
+
+          // Kunci invalid/izin atau kuota habis: mati untuk proses ini.
+          if (isKeyUnusableKind(kind) || kind === "QUOTA_EXHAUSTED") {
+            deadKeyKinds.set(keyIndex, kind);
             if (hasNextKey) {
               params.onStatus?.(
-                `Kuota kunci #${keyIndex + 1} penuh, lanjut pakai kunci #${keyIndex + 2} (${currentModelName})...`
+                `Kunci #${keyIndex + 1} belum bisa dipakai, lanjut pakai kunci #${keyIndex + 2} (${currentModelName})...`
               );
-              break;
             }
-            throw toPlainError(err);
+            break;
           }
-          if (errorStatus(err) === 400) throw toPlainError(err);
+          if (kind === "UNKNOWN_ERROR" && classified.status === 400) {
+            throw toApiServiceError(err);
+          }
 
-          if (isRetryableError(err)) {
-            if (isQuotaOrRateLimitError(err) && hasNextKey) {
-              params.onStatus?.(
-                `Kuota kunci #${keyIndex + 1} penuh, lanjut pakai kunci #${keyIndex + 2} (${currentModelName})...`
-              );
-              break;
-            }
+          if (kind === "RATE_LIMITED") {
             if (!isLastModel) {
               params.onStatus?.(
                 `${currentModelName} lagi padat, pindah ke ${nextModelName} ya...`
@@ -901,14 +1092,47 @@ export async function evaluateRoleplayDirect(
             }
             if (hasNextKey) {
               params.onStatus?.(
-                `Kuota kunci #${keyIndex + 1} penuh, lanjut pakai kunci #${keyIndex + 2} (${friendlyModelName(GEMINI_MODEL_CHAIN[0])})...`
+                `Kunci #${keyIndex + 1} lagi padat, lanjut pakai kunci #${keyIndex + 2} (${friendlyModelName(GEMINI_MODEL_CHAIN[0])})...`
               );
               break;
             }
-            throw new Error(MSG_BUSY_FINAL);
+            const waitKey = `${keyIndex}:${model}`;
+            const waitMs = classified.retryAfterMs;
+            if (
+              !rateLimitWaited.has(waitKey) &&
+              waitMs !== undefined &&
+              waitMs >= 0 &&
+              waitMs <= MAX_RATE_LIMIT_WAIT_MS
+            ) {
+              rateLimitWaited.add(waitKey);
+              if (waitMs > 0) await sleep(waitMs, params.signal);
+              i--;
+              continue;
+            }
+            throw toApiServiceError(err);
           }
 
-          throw toPlainError(err);
+          if (
+            kind === "SERVICE_UNAVAILABLE" ||
+            kind === "NETWORK_ERROR" ||
+            isTimeoutError(err)
+          ) {
+            if (!isLastModel) {
+              params.onStatus?.(
+                `${currentModelName} lagi padat, pindah ke ${nextModelName} ya...`
+              );
+              continue;
+            }
+            if (hasNextKey) {
+              params.onStatus?.(
+                `Kunci #${keyIndex + 1} lagi sibuk, lanjut pakai kunci #${keyIndex + 2} (${friendlyModelName(GEMINI_MODEL_CHAIN[0])})...`
+              );
+              break;
+            }
+            throw toApiServiceError(err);
+          }
+
+          throw toApiServiceError(err);
         }
       }
     } catch (err) {
@@ -916,16 +1140,25 @@ export async function evaluateRoleplayDirect(
       if (params.signal?.aborted || (err instanceof Error && err.message === MSG_CANCELLED)) {
         throw new Error(MSG_CANCELLED);
       }
-      const message = err instanceof Error ? err.message : "";
-      const canRotateAfterUploadError =
-        hasNextKey && (message === MSG_KEY_INVALID || message === MSG_BUSY_FINAL);
-      if (canRotateAfterUploadError) {
+      const classified = classifiedError(err);
+      const kind = classified.kind;
+      const rotatable =
+        isKeyUnusableKind(kind) ||
+        kind === "QUOTA_EXHAUSTED" ||
+        kind === "RATE_LIMITED" ||
+        kind === "SERVICE_UNAVAILABLE";
+      if (hasNextKey && rotatable) {
+        if (isKeyUnusableKind(kind) || kind === "QUOTA_EXHAUSTED") {
+          deadKeyKinds.set(keyIndex, kind);
+        }
         params.onStatus?.(
-          `Kuota kunci #${keyIndex + 1} penuh, lanjut pakai kunci #${keyIndex + 2} (${friendlyModelName(GEMINI_MODEL_CHAIN[0])})...`
+          `Kunci #${keyIndex + 1} belum bisa dipakai, lanjut pakai kunci #${keyIndex + 2} (${friendlyModelName(GEMINI_MODEL_CHAIN[0])})...`
         );
         continue;
       }
-      throw err;
+      // Pertahankan ApiServiceError (berjenis) dari tahap model; galat
+      // tahap unggah yang tidak terklasifikasi diubah menjadi ramah.
+      throw err instanceof ApiServiceError ? err : toApiServiceError(err);
     } finally {
       // Pembersihan terbaik saja: jangan gagalkan penilaian bila gagal menghapus.
       if (uploadedFileName) {
@@ -941,7 +1174,17 @@ export async function evaluateRoleplayDirect(
     }
   }
 
-  throw toPlainError(lastError);
+  const finalKind = dominantFinalKind([...deadKeyKinds.values()], lastError);
+  const lastClassified = classifiedError(lastError);
+  throw new ApiServiceError(
+    friendlyMessageForKind(finalKind, lastClassified.status),
+    {
+      kind: finalKind,
+      status: lastClassified.status,
+      providerCode: lastClassified.providerCode,
+      retryAfterMs: lastClassified.retryAfterMs,
+    }
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -1096,7 +1339,9 @@ export async function followUpWithOpenRouter(
     question,
   ].join("\n");
 
-  let lastError: Error = new Error(MSG_OPENROUTER_NETWORK);
+  let lastError: ApiServiceError = new ApiServiceError(MSG_OPENROUTER_NETWORK, {
+    kind: "NETWORK_ERROR",
+  });
 
   for (let keyIndex = 0; keyIndex < apiKeys.length; keyIndex++) {
     const apiKey = apiKeys[keyIndex];
@@ -1140,55 +1385,50 @@ export async function followUpWithOpenRouter(
       } catch (err) {
         if (params.signal?.aborted) throw new Error(MSG_CANCELLED);
         if (timedOut) {
-          lastError = new Error(MSG_OPENROUTER_RATE_LIMIT);
+          lastError = new ApiServiceError(MSG_OPENROUTER_RATE_LIMIT, {
+            kind: "SERVICE_UNAVAILABLE",
+          });
           if (hasNextKey) {
             params.onStatus?.(
-              `Kuota kunci #${keyIndex + 1} penuh, lanjut pakai kunci #${keyIndex + 2} (${orName})...`
+              `Kunci #${keyIndex + 1} lagi sibuk, lanjut pakai kunci #${keyIndex + 2} (${orName})...`
             );
             continue;
           }
           throw lastError;
         }
-        const networkError = new Error(MSG_OPENROUTER_NETWORK);
+        const networkError = new ApiServiceError(MSG_OPENROUTER_NETWORK, {
+          kind: "NETWORK_ERROR",
+        });
         (networkError as { cause?: unknown }).cause = err;
         throw networkError;
       }
 
       if (!response.ok) {
-        // Badan tanggapan hanya untuk diagnosis internal; pesan ke pengguna
-        // selalu jelas dalam Bahasa Indonesia agar pemanggil bisa beralih.
+        // Badan dibaca hanya untuk klasifikasi internal (kuota vs laju vs
+        // invalid); pesan ke pengguna selalu ramah dan generik.
+        let bodyText = "";
         try {
-          await response.text();
+          bodyText = await response.text();
         } catch {
           // Abaikan: status HTTP sudah cukup sebagai penanda kegagalan.
         }
-        if (response.status === 401 || response.status === 403) {
-          lastError = new Error(MSG_OPENROUTER_KEY_INVALID);
-          if (hasNextKey) {
-            params.onStatus?.(
-              `Kuota kunci #${keyIndex + 1} penuh, lanjut pakai kunci #${keyIndex + 2} (${orName})...`
-            );
-            continue;
+        lastError = providerErrorFromResponse(
+          response.status,
+          bodyText,
+          response.headers.get("retry-after"),
+          {
+            invalid: MSG_OPENROUTER_KEY_INVALID,
+            busy: MSG_OPENROUTER_RATE_LIMIT,
+            network: MSG_OPENROUTER_NETWORK,
           }
-          throw lastError;
+        );
+        if (hasNextKey && shouldRotateProviderKey(lastError.kind)) {
+          params.onStatus?.(
+            `Kunci #${keyIndex + 1} belum bisa dipakai, lanjut pakai kunci #${keyIndex + 2} (${orName})...`
+          );
+          continue;
         }
-        if (
-          response.status === 429 ||
-          response.status === 500 ||
-          response.status === 502 ||
-          response.status === 503 ||
-          response.status === 504
-        ) {
-          lastError = new Error(MSG_OPENROUTER_RATE_LIMIT);
-          if (hasNextKey) {
-            params.onStatus?.(
-              `Kuota kunci #${keyIndex + 1} penuh, lanjut pakai kunci #${keyIndex + 2} (${orName})...`
-            );
-            continue;
-          }
-          throw lastError;
-        }
-        throw new Error(MSG_OPENROUTER_NETWORK);
+        throw lastError;
       }
 
       let data: {
@@ -1286,7 +1526,9 @@ export async function followUpWithFreeAi(
     question,
   ].join("\n");
 
-  let lastError: Error = new Error(MSG_FREEAI_NETWORK);
+  let lastError: ApiServiceError = new ApiServiceError(MSG_FREEAI_NETWORK, {
+    kind: "NETWORK_ERROR",
+  });
 
   for (let keyIndex = 0; keyIndex < apiKeys.length; keyIndex++) {
     const apiKey = apiKeys[keyIndex];
@@ -1329,16 +1571,20 @@ export async function followUpWithFreeAi(
       } catch (err) {
         if (params.signal?.aborted) throw new Error(MSG_CANCELLED);
         if (timedOut) {
-          lastError = new Error(MSG_FREEAI_RATE_LIMIT);
+          lastError = new ApiServiceError(MSG_FREEAI_RATE_LIMIT, {
+            kind: "SERVICE_UNAVAILABLE",
+          });
           if (hasNextKey) {
             params.onStatus?.(
-              `Kuota kunci #${keyIndex + 1} penuh, lanjut pakai kunci #${keyIndex + 2} (${freeAiName})...`
+              `Kunci #${keyIndex + 1} lagi sibuk, lanjut pakai kunci #${keyIndex + 2} (${freeAiName})...`
             );
             continue;
           }
           throw lastError;
         }
-        const networkError = new Error(MSG_FREEAI_NETWORK);
+        const networkError = new ApiServiceError(MSG_FREEAI_NETWORK, {
+          kind: "NETWORK_ERROR",
+        });
         (networkError as { cause?: unknown }).cause = err;
         throw networkError;
       }
@@ -1350,34 +1596,23 @@ export async function followUpWithFreeAi(
         } catch {
           // Abaikan: status HTTP sudah cukup sebagai penanda kegagalan.
         }
-        if (response.status === 401 || response.status === 403) {
-          lastError = new Error(MSG_FREEAI_KEY_INVALID);
-          if (hasNextKey) {
-            params.onStatus?.(
-              `Kuota kunci #${keyIndex + 1} penuh, lanjut pakai kunci #${keyIndex + 2} (${freeAiName})...`
-            );
-            continue;
+        lastError = providerErrorFromResponse(
+          response.status,
+          errorBody,
+          response.headers.get("retry-after"),
+          {
+            invalid: MSG_FREEAI_KEY_INVALID,
+            busy: MSG_FREEAI_RATE_LIMIT,
+            network: MSG_FREEAI_NETWORK,
           }
-          throw lastError;
+        );
+        if (hasNextKey && shouldRotateProviderKey(lastError.kind)) {
+          params.onStatus?.(
+            `Kunci #${keyIndex + 1} belum bisa dipakai, lanjut pakai kunci #${keyIndex + 2} (${freeAiName})...`
+          );
+          continue;
         }
-        if (
-          response.status === 429 ||
-          response.status === 500 ||
-          response.status === 502 ||
-          response.status === 503 ||
-          response.status === 504 ||
-          /rate.?limit|too many requests|quota|resource_exhausted/i.test(errorBody)
-        ) {
-          lastError = new Error(MSG_FREEAI_RATE_LIMIT);
-          if (hasNextKey) {
-            params.onStatus?.(
-              `Kuota kunci #${keyIndex + 1} penuh, lanjut pakai kunci #${keyIndex + 2} (${freeAiName})...`
-            );
-            continue;
-          }
-          throw lastError;
-        }
-        throw new Error(MSG_FREEAI_NETWORK);
+        throw lastError;
       }
 
       let data: {
@@ -1475,22 +1710,20 @@ async function testSingleApiKey(
       };
     }
 
-    if (response.status === 429 || response.status === 503) {
-      return {
-        provider,
-        key,
-        masked,
-        ok: false,
-        status: "rate_limited",
-        label: "Limit / Sibuk",
-      };
+    // Klasifikasi dari badan tanggapan (bukan status semata): 429 polos
+    // belum tentu kuota habis.
+    let bodyText = "";
+    try {
+      bodyText = await response.text();
+    } catch {
+      // Abaikan: klasifikasi tetap memakai status & header.
     }
-
-    if (
-      response.status === 400 ||
-      response.status === 401 ||
-      response.status === 403
-    ) {
+    const classified = classifyApiError(null, {
+      status: response.status,
+      bodyText,
+      retryAfter: response.headers.get("retry-after"),
+    });
+    if (classified.kind === "INVALID_KEY" || classified.kind === "PERMISSION_OR_BILLING_ERROR") {
       return {
         provider,
         key,
@@ -1498,6 +1731,29 @@ async function testSingleApiKey(
         ok: false,
         status: "invalid",
         label: "Tidak Valid",
+      };
+    }
+    if (classified.kind === "QUOTA_EXHAUSTED") {
+      return {
+        provider,
+        key,
+        masked,
+        ok: false,
+        status: "rate_limited",
+        label: "Kuota Habis",
+      };
+    }
+    if (
+      classified.kind === "RATE_LIMITED" ||
+      classified.kind === "SERVICE_UNAVAILABLE"
+    ) {
+      return {
+        provider,
+        key,
+        masked,
+        ok: false,
+        status: "rate_limited",
+        label: "Limit / Sibuk",
       };
     }
 
