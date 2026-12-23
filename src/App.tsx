@@ -168,13 +168,6 @@ export default function App() {
   const [headerWaCopied, setHeaderWaCopied] = useState(false);
   const [cardWaCopied, setCardWaCopied] = useState(false);
 
-  const [health, setHealth] = useState<HealthStatus>({
-    ok: true,
-    geminiConfigured: true,
-    model: "gemini-helium",
-  });
-  const [checkingHealth, setCheckingHealth] = useState(false);
-
   const mediaInputRef = useRef<HTMLInputElement | null>(null);
   const threadEndRef = useRef<HTMLDivElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -238,33 +231,6 @@ export default function App() {
     document.documentElement.dataset.theme = settings.theme ?? "light";
   }, [settings.theme]);
 
-  // Fetch server health status
-  const checkHealth = async () => {
-    setCheckingHealth(true);
-    try {
-      const res = await fetch("/api/health");
-      if (res.ok) {
-        const data = await res.json();
-        setHealth({
-          ok: Boolean(data.ok),
-          geminiConfigured: Boolean(data.geminiConfigured),
-          model: data.model || "gemini-helium",
-          checkedAt: Date.now(),
-        });
-      } else {
-        setHealth((prev) => ({ ...prev, ok: false, geminiConfigured: false }));
-      }
-    } catch {
-      setHealth((prev) => ({ ...prev, ok: false, geminiConfigured: false }));
-    } finally {
-      setCheckingHealth(false);
-    }
-  };
-
-  useEffect(() => {
-    void checkHealth();
-  }, []);
-
   // Close role dropdown on outside click
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -307,11 +273,15 @@ export default function App() {
     [settings.freeAiApiKeys, settings.freeAiApiKey]
   );
   const hasDirectKey = geminiApiKeys.length > 0;
-  const serverConfigured = Boolean(
-    health.geminiConfigured ||
-      (health as HealthStatus & { configured?: boolean }).configured
+  const canEvaluate = hasDirectKey;
+  const localHealth: HealthStatus = useMemo(
+    () => ({
+      ok: hasDirectKey,
+      geminiConfigured: hasDirectKey,
+      model: "gemini-4-hydrogen",
+    }),
+    [hasDirectKey]
   );
-  const canEvaluate = hasDirectKey || serverConfigured;
 
   // Wake lock during active evaluation when keepScreenAwake is enabled
   useEffect(() => {
@@ -458,32 +428,18 @@ export default function App() {
           if (controller.signal.aborted) {
             throw new DOMException("Aborted", "AbortError");
           }
-          if (hasDirectKey) {
-            return followUpDirect({
-              apiKey: geminiApiKeys[0],
-              apiKeys: geminiApiKeys,
-              evaluation: activeSession.evaluation,
-              question: userText,
-              activeScripts: activeScriptList,
-              onStatus: setSubmitLabel,
-              signal: controller.signal,
-            });
+          if (!hasDirectKey) {
+            throw new Error(MSG_NO_KEY);
           }
-          const res = await fetch("/api/followup", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              session: activeSession,
-              question: userText,
-              activeScripts: activeScriptList,
-            }),
+          return followUpDirect({
+            apiKey: geminiApiKeys[0],
+            apiKeys: geminiApiKeys,
+            evaluation: activeSession.evaluation,
+            question: userText,
+            activeScripts: activeScriptList,
+            onStatus: setSubmitLabel,
             signal: controller.signal,
           });
-          const data = await res.json();
-          if (!res.ok) {
-            throw new Error(data?.error || "Maaf, jawaban belum berhasil didapatkan. Silakan coba lagi.");
-          }
-          return data.answer as string;
         };
 
         const answerWithFreeAi = async (): Promise<string> => {
@@ -642,50 +598,25 @@ export default function App() {
       const activeScriptList = scripts
         .filter((s) => s.active)
         .map((s) => ({ name: s.name, content: s.content }));
-      let evaluation: EvaluationResult;
-      if (hasDirectKey) {
-        evaluation = await evaluateRoleplayDirect({
-          apiKey: geminiApiKeys[0],
-          apiKeys: geminiApiKeys,
-          media: fileToSend,
-          mediaName: fileToSend?.name,
-          mediaMimeType: fileToSend?.type,
-          note: noteToSend,
-          role: roleToSend,
-          activeScripts: activeScriptList,
-          unitName: settings.unitName || "Unit Sukorame",
-          slaLimit: settings.slaLimit || "02:00",
-          durationHint: durToSend,
-          audioOnlyFastMode: settings.fastModeAudioOnly,
-          onStatus: setSubmitLabel,
-          signal: controller.signal,
-        });
-      } else {
-        const formData = new FormData();
-        if (fileToSend) {
-          formData.append("media", fileToSend);
-        }
-        formData.append("note", noteToSend);
-        formData.append("role", roleToSend);
-        formData.append("audioOnly", String(settings.fastModeAudioOnly));
-        formData.append("unitName", settings.unitName || "Unit Sukorame");
-        formData.append("slaLimit", settings.slaLimit || "02:00");
-        if (durToSend) {
-          formData.append("durationHint", durToSend);
-        }
-        formData.append("activeScripts", JSON.stringify(activeScriptList));
-
-        const res = await fetch("/api/evaluate", {
-          method: "POST",
-          body: formData,
-          signal: controller.signal,
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          throw new Error(data?.error || "Maaf, penilaian belum berhasil dilakukan. Silakan coba lagi.");
-        }
-        evaluation = data.evaluation as EvaluationResult;
+      if (!hasDirectKey) {
+        throw new Error(MSG_NO_KEY);
       }
+      const evaluation: EvaluationResult = await evaluateRoleplayDirect({
+        apiKey: geminiApiKeys[0],
+        apiKeys: geminiApiKeys,
+        media: fileToSend,
+        mediaName: fileToSend?.name,
+        mediaMimeType: fileToSend?.type,
+        note: noteToSend,
+        role: roleToSend,
+        activeScripts: activeScriptList,
+        unitName: settings.unitName || "Unit Sukorame",
+        slaLimit: settings.slaLimit || "02:00",
+        durationHint: durToSend,
+        audioOnlyFastMode: settings.fastModeAudioOnly,
+        onStatus: setSubmitLabel,
+        signal: controller.signal,
+      });
       if (controller.signal.aborted) {
         setComposerText(rawInputText);
         setAttachedFile(fileToSend);
@@ -755,7 +686,7 @@ export default function App() {
         sessions={sessions}
         activeSessionId={activeSessionId}
         roleCount={roleCount}
-        health={{ ...health, geminiConfigured: canEvaluate }}
+        health={localHealth}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
         onNewEvaluation={handleNewEvaluation}
@@ -1319,8 +1250,8 @@ export default function App() {
         activeTab={modalTab}
         scripts={scripts}
         settings={settings}
-        health={health}
-        checkingHealth={checkingHealth}
+        health={localHealth}
+        checkingHealth={false}
         onTabChange={setModalTab}
         onClose={() => setModalOpen(false)}
         onAddScripts={(newScripts) => setScripts((prev) => [...newScripts, ...prev])}
@@ -1377,7 +1308,7 @@ export default function App() {
           setSessions([]);
           setActiveSessionId(null);
         }}
-        onCheckHealth={() => void checkHealth()}
+        onCheckHealth={() => {}}
       />
 
       {/* Gemini Check Prompt Preview Modal */}
