@@ -183,8 +183,19 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
     }
   };
 
+  const pruneKeyTestResults = (
+    provider: KeyTestResult["provider"],
+    nextKeys: string[]
+  ) => {
+    const allowed = new Set(nextKeys);
+    setKeyTestResults((prev) =>
+      prev.filter((item) => item.provider !== provider || allowed.has(item.key))
+    );
+  };
+
   const saveGeminiKeys = (nextKeys: string[]) => {
     const deduped = splitAndDedupeApiKeys(nextKeys);
+    pruneKeyTestResults("gemini", deduped);
     onUpdateSettings({
       geminiApiKeys: deduped,
       geminiApiKey: deduped[0] ?? "",
@@ -193,6 +204,7 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
 
   const saveOpenRouterKeys = (nextKeys: string[]) => {
     const deduped = splitAndDedupeApiKeys(nextKeys);
+    pruneKeyTestResults("openrouter", deduped);
     onUpdateSettings({
       openRouterApiKeys: deduped,
       openRouterApiKey: deduped[0] ?? "",
@@ -201,6 +213,7 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
 
   const saveFreeAiKeys = (nextKeys: string[]) => {
     const deduped = splitAndDedupeApiKeys(nextKeys);
+    pruneKeyTestResults("freeai", deduped);
     onUpdateSettings({
       freeAiApiKeys: deduped,
       freeAiApiKey: deduped[0] ?? "",
@@ -1563,7 +1576,7 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                       {historyCount} riwayat evaluasi &bull; {scripts.length} file skrip tersimpan di browser ini
                     </span>
                     <span className="text-[12px] leading-[16px] text-[var(--text-secondary,theme(colors.light-on-surface-muted))]">
-                      Semua data tersimpan lokal di perangkat ini dan tidak dibagikan ke tempat lain.
+                      Riwayat &amp; skrip disimpan lokal di browser perangkat ini. Video/audio yang dinilai dikirim ke Gemini, dan pertanyaan lanjutan dapat dikirim ke OpenRouter, FreeAI, atau Gemini. Sebagian layanan gratis seperti FreeAI dapat memakai teks pertanyaan untuk peningkatan model, jadi hindari mengirim data rahasia.
                     </span>
                   </div>
                 </div>

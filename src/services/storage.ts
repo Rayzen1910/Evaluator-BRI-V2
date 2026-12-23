@@ -138,20 +138,69 @@ function removeLegacyKeys(keys: string[]): void {
   }
 }
 
+const META_KEY = "evaluator_bri_v2_meta";
+
+type StoredMetaEntry = { idbTs?: number; lsTs?: number };
+type StoredMeta = Record<string, StoredMetaEntry>;
+
+function readMeta(idbKey: string): StoredMetaEntry {
+  try {
+    const raw = window.localStorage.getItem(META_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as StoredMeta;
+    const entry = parsed?.[idbKey];
+    if (!entry || typeof entry !== "object") return {};
+    return {
+      idbTs: typeof entry.idbTs === "number" ? entry.idbTs : 0,
+      lsTs: typeof entry.lsTs === "number" ? entry.lsTs : 0,
+    };
+  } catch {
+    return {};
+  }
+}
+
+function writeMeta(idbKey: string, entry: StoredMetaEntry): void {
+  try {
+    const raw = window.localStorage.getItem(META_KEY);
+    const parsed = raw ? (JSON.parse(raw) as StoredMeta) : {};
+    const next: StoredMeta =
+      parsed && typeof parsed === "object" ? { ...parsed } : {};
+    next[idbKey] = entry;
+    window.localStorage.setItem(META_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore quota errors for metadata
+  }
+}
+
 async function loadStored<T>(
   idbKey: string,
   legacyKeys: string[]
 ): Promise<T[] | null> {
   if (idbAvailable()) {
     const stored = await idbGet<T[]>(idbKey);
-    if (Array.isArray(stored)) return stored;
-    // IndexedDB empty: one-time migration from localStorage, if present.
-    const legacy = loadFromLocalStorage<T[]>(legacyKeys);
-    if (legacy) {
-      if (await enqueueWrite(() => idbSet(idbKey, legacy))) {
+    const hasIdb = Array.isArray(stored);
+    const lsData = loadFromLocalStorage<T[]>(legacyKeys);
+    const hasLs = Array.isArray(lsData);
+    const meta = readMeta(idbKey);
+
+    // If a newer write fell back to localStorage, prefer it over stale IndexedDB.
+    if (hasLs && (meta.lsTs ?? 0) > (meta.idbTs ?? 0)) {
+      if (await enqueueWrite(() => idbSet(idbKey, lsData))) {
+        writeMeta(idbKey, { idbTs: Date.now(), lsTs: 0 });
         removeLegacyKeys(legacyKeys);
       }
-      return legacy;
+      return lsData;
+    }
+
+    if (hasIdb) return stored;
+
+    // IndexedDB empty: one-time migration from localStorage, if present.
+    if (hasLs) {
+      if (await enqueueWrite(() => idbSet(idbKey, lsData))) {
+        writeMeta(idbKey, { idbTs: Date.now(), lsTs: 0 });
+        removeLegacyKeys(legacyKeys);
+      }
+      return lsData;
     }
     return null;
   }
@@ -164,11 +213,19 @@ async function saveStored<T>(
   legacyKeys: string[],
   value: T[]
 ): Promise<void> {
+  const now = Date.now();
   if (idbAvailable()) {
     const saved = await enqueueWrite(() => idbSet(idbKey, value));
-    if (saved) return;
+    if (saved) {
+      writeMeta(idbKey, { idbTs: now, lsTs: 0 });
+      removeLegacyKeys(legacyKeys);
+      return;
+    }
   }
-  saveToLocalStorage(legacyKeys[0], value);
+  if (saveToLocalStorage(legacyKeys[0], value)) {
+    const prev = readMeta(idbKey);
+    writeMeta(idbKey, { idbTs: prev.idbTs ?? 0, lsTs: now });
+  }
 }
 
 export function loadStoredSessions(): Promise<EvaluationSession[] | null> {
