@@ -939,23 +939,6 @@ export default function App() {
             </div>
           )}
 
-          {showApiKeyBanner && (
-            <ApiKeyBanner
-              onConfigure={openApiSettings}
-              onDismiss={handleDismissApiKeyBanner}
-            />
-          )}
-
-          {/* Kagagalan API setelah semua alternatif habis. Banner "AI belum
-              terhubung" (tanpa kunci sama sekali) tetap didahulukan. */}
-          {apiFailure && !showApiKeyBanner && (
-            <ApiFailureBanner
-              kind={apiFailure}
-              onConfigure={openApiSettings}
-              onRetry={handleRetryApiFailure}
-            />
-          )}
-
           {!activeSession && !pendingTurn ? (
             <div className="flex flex-col justify-center gap-4">
               <div className="flex flex-col gap-1 max-w-xl">
@@ -1203,6 +1186,22 @@ export default function App() {
                 </div>
               </div>
             )}
+
+            {/* Banner API tepat di atas composer (satu notifikasi dalam satu
+                waktu); banner "AI belum terhubung" tanpa kunci didahulukan
+                atas kegagalan API setelah semua alternatif habis. */}
+            {showApiKeyBanner ? (
+              <ApiKeyBanner
+                onConfigure={openApiSettings}
+                onDismiss={handleDismissApiKeyBanner}
+              />
+            ) : apiFailure ? (
+              <ApiFailureBanner
+                kind={apiFailure}
+                onConfigure={openApiSettings}
+                onRetry={handleRetryApiFailure}
+              />
+            ) : null}
 
             <form
               onSubmit={(e) => void handleSubmit(e)}
