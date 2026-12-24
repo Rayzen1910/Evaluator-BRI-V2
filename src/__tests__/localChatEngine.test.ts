@@ -179,3 +179,78 @@ describe("localChatEngine — safe non-empty fallbacks", () => {
     expect(res.reply.trim().length).toBeGreaterThan(0);
   });
 });
+
+describe("localChatEngine — casual intents, priority routing & fallback cooldown", () => {
+  beforeEach(() => {
+    resetLocalChatState();
+  });
+
+  it("handles short pings and repeated chars exactly without domain false-match", () => {
+    expect(generateLocalReply("p", baseCtx).category).toBe("ping");
+    expect(generateLocalReply("ppppp", baseCtx).category).toBe("ping");
+    expect(generateLocalReply("woi", baseCtx).category).toBe("ping");
+    expect(generateLocalReply("haloooo", baseCtx).category).toBe("ping");
+    expect(generateLocalReply("online", baseCtx).category).toBe("ping");
+  });
+
+  it("handles confusion follow-ups referencing lastTopic", () => {
+    generateLocalReply("beda mode cepat vs lengkap", baseCtx);
+    const confused = generateLocalReply("hah", baseCtx);
+    expect(confused.category).toBe("mode_comparison");
+    expect(confused.reply.toLowerCase()).toContain("mode cepat");
+  });
+
+  it("prioritizes frustration and testing over technical error replies", () => {
+    const frust = generateLocalReply("ga jelas lu", baseCtx);
+    expect(frust.category).toBe("frustration_banter");
+    expect(frust.category).not.toBe("troubleshoot_api");
+
+    const testMsg = generateLocalReply("gw cuma mau test lu doang", baseCtx);
+    expect(testMsg.category).toBe("testing_identity");
+    expect(testMsg.category).not.toBe("troubleshoot_api");
+  });
+
+  it("normalizes diverse Indonesian slang tokens", () => {
+    const norm = normalizeIndonesianText("yg jg dgn tp lg udh blm bs bgt bkn gpp skrg dl jd");
+    expect(norm.tokens).toEqual([
+      "yang",
+      "juga",
+      "dengan",
+      "tapi",
+      "lagi",
+      "sudah",
+      "belum",
+      "bisa",
+      "banget",
+      "bukan",
+      "tidak",
+      "apa",
+      "sekarang",
+      "dulu",
+      "jadi",
+    ]);
+  });
+
+  it("enforces fallback menu cooldown (at most once per 4 turns)", () => {
+    const f1 = generateLocalReply("qwertyuiop zxcvbnm", baseCtx);
+    expect(f1.category).toBe("fallback");
+    expect(f1.suggestions?.length).toBe(3);
+
+    const f2 = generateLocalReply("asdfghjkl mnbvcxz", baseCtx);
+    expect(f2.category).toBe("fallback");
+    expect(f2.suggestions).toBeUndefined();
+    expect(f2.reply.includes("\n- ")).toBe(false);
+
+    const f3 = generateLocalReply("poiuytrewq lkjhgfdsa", baseCtx);
+    expect(f3.category).toBe("fallback");
+    expect(f3.suggestions).toBeUndefined();
+
+    const f4 = generateLocalReply("zxcvbnmlk qazwsxedc", baseCtx);
+    expect(f4.category).toBe("fallback");
+    expect(f4.suggestions).toBeUndefined();
+
+    const f5 = generateLocalReply("plmoknijb uhbygvtfc", baseCtx);
+    expect(f5.category).toBe("fallback");
+    expect(f5.suggestions?.length).toBe(3);
+  });
+});

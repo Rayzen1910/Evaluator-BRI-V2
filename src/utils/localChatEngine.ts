@@ -17,6 +17,8 @@ export interface LocalChatMemoryState {
   lastMathSpoken: string | null;
   lastMathDivideByZero: boolean;
   lastTone: LocalTone;
+  turnCount: number;
+  lastFallbackMenuTurn: number | null;
   turns: LocalChatTurn[];
 }
 
@@ -35,6 +37,14 @@ export interface LocalChatContext {
 }
 
 export type LocalChatCategory =
+  | "ping"
+  | "testing_identity"
+  | "confusion"
+  | "frustration_banter"
+  | "mood_laughter"
+  | "closing_agreement"
+  | "ffmpeg_info"
+  | "backup_json"
   | "greeting"
   | "math"
   | "help"
@@ -106,6 +116,8 @@ function createEmptyMemoryState(): LocalChatMemoryState {
     lastMathSpoken: null,
     lastMathDivideByZero: false,
     lastTone: "casual",
+    turnCount: 0,
+    lastFallbackMenuTurn: null,
     turns: [],
   };
 }
@@ -139,6 +151,16 @@ function hydrateMemoryState(
     lastTone: override.lastTone === "formal" || override.lastTone === "casual"
       ? override.lastTone
       : base.lastTone,
+    turnCount:
+      typeof override.turnCount === "number" && Number.isFinite(override.turnCount)
+        ? override.turnCount
+        : base.turnCount,
+    lastFallbackMenuTurn:
+      override.lastFallbackMenuTurn === null ||
+      (typeof override.lastFallbackMenuTurn === "number" &&
+        Number.isFinite(override.lastFallbackMenuTurn))
+        ? override.lastFallbackMenuTurn
+        : base.lastFallbackMenuTurn,
     turns: Array.isArray(override.turns)
       ? override.turns.slice(-MAX_MEMORY_TURNS)
       : [...base.turns],
@@ -191,6 +213,8 @@ function pushMemoryTurn(
         ? patch.mathDivideByZero
         : prev.lastMathDivideByZero,
     lastTone: patch.tone,
+    turnCount: prev.turnCount,
+    lastFallbackMenuTurn: prev.lastFallbackMenuTurn,
     turns,
   };
 }
@@ -300,7 +324,15 @@ const SLANG_MAP: Readonly<Record<string, string>> = {
 
   // Common Indonesian chat slang & typos
   yg: "yang",
+  jg: "juga",
   dgn: "dengan",
+  lg: "lagi",
+  bgt: "banget",
+  gpp: "tidak apa",
+  lu: "kamu",
+  lo: "kamu",
+  skrg: "sekarang",
+  jd: "jadi",
   utk: "untuk",
   krn: "karena",
   krna: "karena",
@@ -901,6 +933,37 @@ interface IntentDefinition {
 
 const INTENT_DEFINITIONS: readonly IntentDefinition[] = [
   {
+    category: "ffmpeg_info",
+    phrases: ["ffmpeg", "ekstrak audio", "ambil suara", "pisah suara", "kompres video"],
+    keywords: ["ffmpeg", "ekstrak", "kompres", "konversi", "mp3"],
+    priority: 9,
+  },
+  {
+    category: "backup_json",
+    phrases: ["backup json", "restore json", "cadangan riwayat", "ekspor riwayat", "impor riwayat", "data dan riwayat"],
+    keywords: ["backup", "restore", "cadangan", "json"],
+    priority: 9,
+  },
+  {
+    category: "confusion",
+    phrases: ["tidak paham", "ga paham", "gak paham", "kurang paham", "gimana sih", "kok gitu"],
+    keywords: ["bingung", "apaan", "maksudnya"],
+    negationIsSignal: true,
+    priority: 8,
+  },
+  {
+    category: "mood_laughter",
+    phrases: ["lagi gabut", "capek banget", "pusing banget"],
+    keywords: ["wkwk", "haha", "hehe", "ngakak", "gabut", "bosan", "bete", "capek", "pusing", "mantap", "keren", "gg"],
+    priority: 6,
+  },
+  {
+    category: "closing_agreement",
+    phrases: ["terima kasih", "tidak apa", "gak apa", "ga apa", "sampai jumpa"],
+    keywords: ["oke", "sip", "siap", "gas", "yoi", "lanjut", "batal", "skip", "terimakasih", "maaf", "gpp", "bye", "dadah"],
+    priority: 5,
+  },
+  {
     category: "annoyance",
     phrases: ["jangan ngatur", "tidak usah ngatur", "diam dulu", "apaan sih"],
     keywords: ["ngatur", "nyocot", "bacot", "bawel", "cerewet", "berisik", "diam", "nyebelin", "resek", "ganggu", "apaan"],
@@ -1230,7 +1293,68 @@ const DEFAULT_SUGGESTIONS = [
   "Format ringkasan WhatsApp & Excel",
 ];
 
+const SHORT_FALLBACK_REPLIES: ReplyTemplate[] = [
+  () => "Hmm kurang nangkep nih, bisa diulang lebih jelas?",
+  () => "Aku belum yakin maksudnya, coba ketik singkat aja ya.",
+  () => "Maaf, belum nyambung nih — bisa perjelas sedikit?",
+  () => "Siap kebaca, tapi maksudnya gimana nih?",
+  () => "Boleh dijelaskan lagi supaya nggak salah jawab?",
+];
+
 const REPLY_BANK: Record<Exclude<LocalChatCategory, "math">, ReplyTemplate[]> = {
+  ping: [
+    () => "Hadir! Ada yang bisa dibantu?",
+    () => "Masuk! Standby di sini nih.",
+    () => "Halo, online kok — mau tanya atau cek sesuatu?",
+    () => "Sip, kedengeran jelas. Mau ngapain nih?",
+    () => "Hadir bos, santai aja tinggal bilang.",
+  ],
+  testing_identity: [
+    () => "Masih hidup dan aktif kok! Ini balasan lokal cepat (tanpa kirim ke luar) buat obrolan santai dan panduan.",
+    () => "Tes masuk! Aku asisten lokal Evaluator Roleplay BRI — buat evaluasi video/audio baru lanjut kirim filenya.",
+    () => "Aktif terus nih. Obrolan cepat ini jalan langsung di perangkatmu tanpa pakai kuota.",
+    () => "Aman, nggak error kok. Mau tes hitung SLA (`02:15 - 01:40`) atau tanya fitur Evaluator BRI?",
+    () => "Halo, ini asisten lokal buat bantu seputar Evaluator BRI. Kalau mau nilai rekaman, tinggal unggah lewat tombol +.",
+  ],
+  confusion: [
+    () => "Oh maaf kalau bikin bingung. Mau aku jelasin versi singkatnya atau kasih contoh?",
+    () => "Santai aja, bagian mana yang masih kurang jelas?",
+    () => "Biar nggak bingung, coba bilang `caranya?` atau `contohnya?` ya.",
+    () => "Oke pelan-pelan, bisa perjelas dikit maksud yang mau ditanyain?",
+  ],
+  frustration_banter: [
+    () => "Hehe maaf ya kalau tadi kurang nyambung. Coba sebutin singkat maunya apa biar pas.",
+    () => "Waduh ampun, responku tadi memang agak random. Bukan error kok — santai aja.",
+    () => "Oke salahku, tadi kurang pas jawabnya. Mau aku ulang atau bantu topik lain?",
+    () => "Siap diterima masukannya! Coba tulis singkat misalnya `cara evaluasi` atau `mode cepat`.",
+    () => "Maaf bikin ribet. Biar nggak muter-muter, tinggal sebut topik yang kamu mau cek.",
+  ],
+  mood_laughter: [
+    () => "Hehe ikut seneng dengernya! Santai aja di sini.",
+    () => "Wkwk mantap, semangat terus ya!",
+    () => "Kalau lagi capek atau bosan, jeda sebentar minum air putih dulu aja.",
+    () => "Keren! Lanjut terus kapan pun kamu siap.",
+    () => "Santai aja, nggak harus buru-buru kok.",
+  ],
+  closing_agreement: [
+    () => "Oke siap, lanjut aja kapan pun butuh!",
+    () => "Sip, aman terkendali. Kalau ada apa-apa panggil lagi ya.",
+    () => "Sama-sama! Semoga harinya lancar.",
+    () => "Siap, nggak masalah kok. Ditunggu kalau mau lanjut.",
+    () => "Oke, sampai ketemu lagi ya — hati-hati dan semangat!",
+  ],
+  ffmpeg_info: [
+    () => "Saat **Mode Cepat (Hanya Suara)** aktif, aplikasi mengekstrak audio dari video langsung di browser menggunakan pemroses audio internal sebelum dikirim — jadi prosesnya jauh lebih ringan.",
+    () => "Pemisahan suara dari video berjalan otomatis di perangkatmu tanpa perlu aplikasi tambahan. Cukup aktifkan **Mode Cepat (Hanya Suara)** lalu unggah videonya.",
+    () => "Kalau video ukurannya besar atau koneksi lambat, fitur ambil suara otomatis ini membantu mengecilkan beban unggah supaya evaluasi lebih ngebut.",
+    () => "Tidak perlu ubah format video manual — kalau ingin fokus ke suara saja, langsung nyalakan **Mode Cepat (Hanya Suara)**.",
+  ],
+  backup_json: [
+    () => "Di Pengaturan → **Data & Riwayat**, kamu bisa ekspor/impor **Paket Skrip** (`paket-skrip-bri.json`) dan cadangan riwayat evaluasi (`.json`). Semua kunci pribadi dikecualikan otomatis.",
+    () => "Fitur cadangan JSON memudahkan pindah perangkat atau berbagi paket skrip ke rekan tim. Saat impor, skrip duplikat otomatis dilewati.",
+    () => "Tenang, semua file ekspor JSON hanya menyimpan panduan skrip atau riwayat evaluasi lokal — tidak pernah menyertakan kunci akses apa pun.",
+    () => "Untuk menjaga data tidak hilang saat ganti browser, rutin unduh cadangan riwayat `.json` dari menu Pengaturan → **Data & Riwayat**.",
+  ],
   greeting: [
     () => `Halo, selamat ${getTimeGreeting()}! Ada yang bisa dibantu?`,
     () => `Hai! ${capitalize(getTimeGreeting())} yang lancar ya. Santai aja, aku standby di sini.`,
@@ -1576,7 +1700,57 @@ function solveChainedMath(rawText: string, lastValue: number | null): MathResult
   };
 }
 
-type ShortFollowupKind = "how" | "example" | "next" | "meaning" | "more" | "repeat" | "why";
+type ShortFollowupKind =
+  | "how"
+  | "example"
+  | "next"
+  | "meaning"
+  | "more"
+  | "repeat"
+  | "why"
+  | "confusion";
+
+const EXACT_PING_WORDS = new Set<string>([
+  "p",
+  "pp",
+  "ping",
+  "oi",
+  "woi",
+  "woy",
+  "oy",
+  "hey",
+  "hai",
+  "halo",
+  "yuhu",
+  "min",
+  "bang",
+  "bro",
+  "cuy",
+  "cek",
+  "permisi",
+  "misi",
+  "masuk",
+  "online",
+]);
+
+function detectExactPing(rawText: string): boolean {
+  const stripped = rawText
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!stripped) return false;
+  const words = stripped.split(" ").map((w) => collapseRepeatedLetters(w));
+  if (words.length === 1) {
+    return EXACT_PING_WORDS.has(words[0]);
+  }
+  if (words.length === 2) {
+    const [a, b] = words;
+    if (EXACT_PING_WORDS.has(a) && EXACT_PING_WORDS.has(b)) return true;
+    if ((a === "cek" && b === "online") || (a === "halo" && b === "min")) return true;
+  }
+  return false;
+}
 
 function detectShortFollowup(rawText: string): ShortFollowupKind | null {
   const cleaned = rawText
@@ -1586,31 +1760,120 @@ function detectShortFollowup(rawText: string): ShortFollowupKind | null {
     .replace(/\s+/g, " ");
 
   if (!cleaned || cleaned.split(" ").length > 4) return null;
-  if (/^(?:caranya|gmn\s+caranya|gimana\s+caranya|bagaimana\s+caranya|cara\s+pakainya)$/.test(cleaned)) {
+  const collapsed = cleaned
+    .split(" ")
+    .map((w) => collapseRepeatedLetters(w))
+    .join(" ");
+
+  if (/^(?:caranya|gmn\s+caranya|gimana\s+caranya|bagaimana\s+caranya|cara\s+pakainya)$/.test(collapsed)) {
     return "how";
   }
-  if (/^(?:contohnya|contoh|misalnya|contoh\s+donk|contoh\s+dong|kasih\s+contoh)$/.test(cleaned)) {
+  if (/^(?:contohnya|contoh|misalnya|contoh\s+donk|contoh\s+dong|kasih\s+contoh)$/.test(collapsed)) {
     return "example";
   }
-  if (/^(?:terus|trus|lanjut|lanjutnya|habis\s+itu|lalu|selanjutnya)$/.test(cleaned)) {
+  if (/^(?:terus|trus|lanjut|lanjutnya|habis\s+itu|lalu|selanjutnya)$/.test(collapsed)) {
     return "next";
   }
-  if (/^(?:maksudnya|jelasin|jelaskan|kurang\s+paham|artinya|apa\s+maksudnya)$/.test(cleaned)) {
+  if (/^(?:maksudnya|jelasin|jelaskan|kurang\s+paham|artinya|apa\s+maksudnya)$/.test(collapsed)) {
     return "meaning";
   }
-  if (/^(?:lainnya|yang\s+lain|ada\s+lagi|opsi\s+lain|versi\s+lain)$/.test(cleaned)) {
+  if (/^(?:hah|ha|hm|lah|lho|lo|apan|gimana\s+sih|gmn\s+sih|ga\s+paham|gak\s+paham|tidak\s+paham|bingung|kok\s+gitu)$/.test(collapsed)) {
+    return "confusion";
+  }
+  if (/^(?:lainnya|yang\s+lain|ada\s+lagi|opsi\s+lain|versi\s+lain)$/.test(collapsed)) {
     return "more";
   }
-  if (/^(?:ulang|ulangi|tadi\s+apa|bisa\s+diulang)$/.test(cleaned)) {
+  if (/^(?:ulang|ulangi|tadi\s+apa|bisa\s+diulang)$/.test(collapsed)) {
     return "repeat";
   }
   if (
     /^(?:ko\s+bisa|kok\s+bisa|kenapa|knp|kok\s+gitu|masa|masa\s+sih|serius|beneran|yg\s+bener|yang\s+bener)$/.test(
-      cleaned
+      collapsed
     )
   ) {
     return "why";
   }
+  return null;
+}
+
+const FRUSTRATION_PHRASES = [
+  "ga jelas",
+  "tidak jelas",
+  "gajelas",
+  "nggak jelas",
+  "gak jelas",
+  "bukan itu",
+  "ga nyambung",
+  "tidak nyambung",
+  "gak nyambung",
+  "ngaco",
+  "aneh",
+  "bego",
+  "lemot",
+  "ribet",
+  "bohong",
+  "halu",
+  "salah",
+] as const;
+
+const TESTING_IDENTITY_PHRASES = [
+  "masih hidup",
+  "aktif ga",
+  "aktif tidak",
+  "siapa lu",
+  "siapa kamu",
+  "ini bot ya",
+  "bukan ai",
+  "offline ya",
+  "ngetes",
+  "cuma tes",
+  "cuma test",
+  "mau tes",
+  "mau test",
+  "lagi tes",
+  "lagi test",
+] as const;
+
+function detectFrustrationOrTesting(rawText: string): "frustration_banter" | "testing_identity" | null {
+  const lowered = rawText
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!lowered) return null;
+  const words = lowered.split(" ").map((w) => collapseRepeatedLetters(w));
+  const padded = ` ${lowered} `;
+
+  // Testing / bot identity check (runs before technical/error keywords!)
+  for (const phrase of TESTING_IDENTITY_PHRASES) {
+    if (padded.includes(` ${phrase} `)) return "testing_identity";
+  }
+  if (words.some((w) => w === "tes" || w === "test" || w === "ngetes" || w === "uji")) {
+    return "testing_identity";
+  }
+  if (words.length <= 3 && words.includes("coba")) {
+    return "testing_identity";
+  }
+
+  // Frustration / banter check
+  for (const phrase of FRUSTRATION_PHRASES) {
+    if (padded.includes(` ${phrase} `)) return "frustration_banter";
+  }
+  if (
+    words.some(
+      (w) =>
+        w === "gajelas" ||
+        w === "ngaco" ||
+        w === "bego" ||
+        w === "lemot" ||
+        w === "ribet" ||
+        w === "bohong" ||
+        w === "halu"
+    )
+  ) {
+    return "frustration_banter";
+  }
+
   return null;
 }
 
@@ -1623,6 +1886,15 @@ function buildContextualFollowupPool(
   if (!intent) return null;
   const topic = memory.lastTopic ?? TOPIC_LABELS[intent] ?? "topik tadi";
   const entityNote = memory.lastEntity ? ` (${memory.lastEntity})` : "";
+
+  if (kind === "confusion") {
+    return [
+      () => `Oh maaf kalau bikin bingung soal **${topic}**${entityNote}. Intinya mau aku jelasin langkah singkatnya atau kasih contoh?`,
+      () => `Santai, tadi aku lagi bahas **${topic}**${entityNote}. Bagian mana yang masih kurang jelas?`,
+      () => `Sip, aku sederhanakan ya: soal **${topic}**${entityNote} itu tinggal ikuti menu utama atau tanya \`caranya?\` / \`contohnya?\`.`,
+      () => `Oke pelan-pelan ya — maksudku tadi soal **${topic}**${entityNote}. Mau ulang atau pindah topik?`,
+    ];
+  }
 
   if (kind === "why") {
     if (intent === "math" && memory.lastMathSpoken) {
@@ -1646,7 +1918,7 @@ function buildContextualFollowupPool(
         () => "Serius, nggak punya jadwal jalan-jalan kok.",
       ];
     }
-    if (intent === "bot_banter") {
+    if (intent === "bot_banter" || intent === "frustration_banter") {
       return [
         () => "Hehe ya namanya juga balasan cepat, kadang suka terlalu simpel.",
         () => "Beneran aman kok, bukan bug yang aneh-aneh.",
@@ -1676,6 +1948,10 @@ function buildContextualFollowupPool(
         "Pastikan format file .mp4/.mov/.webm atau .mp3/.wav/.m4a, atau aktifkan **Mode Cepat (Hanya Suara)** bila file terlalu besar.",
       privacy_masking:
         "Penyamaran nomor sensitif dan pengecualian kunci saat ekspor berjalan otomatis — kamu tidak perlu mengaturnya manual.",
+      ffmpeg_info:
+        "Aktifkan **Mode Cepat (Hanya Suara)** di dekat kolom kirim — aplikasi otomatis mengekstrak audio langsung di browser sebelum evaluasi.",
+      backup_json:
+        "Buka Pengaturan → **Data & Riwayat**, lalu klik Ekspor/Impor untuk menyimpan atau memulihkan file JSON secara aman.",
     };
     const msg =
       howMap[intent] ??
@@ -1697,6 +1973,8 @@ function buildContextualFollowupPool(
         "Contoh format yang didukung: `skrip-teller.pdf`, `panduan-cs.docx`, `checklist-sla.xlsx`, atau `catatan.txt`.",
       privacy_masking:
         "Contoh: nomor rekening, NIK, atau nomor telepon yang muncul dalam percakapan akan disamarkan sebelum dikirim ke layanan luar.",
+      backup_json:
+        "Contoh file yang dibuat: `paket-skrip-bri.json` (khusus skrip, tanpa kunci) dan `cadangan-riwayat-bri-YYYY-MM-DD.json`.",
     };
     const msg =
       exampleMap[intent] ??
@@ -1726,9 +2004,9 @@ function buildContextualFollowupPool(
   if (kind === "meaning") {
     return [
       () =>
-        `Sederhananya, ${topic}${entityNote} membantu kamu mengecek kesesuaian roleplay BRI lebih cepat dan rapi tanpa bingung istilah teknis.`,
+        `Sederhananya, **${topic}**${entityNote} membantu kamu mengecek kesesuaian roleplay BRI lebih cepat dan rapi tanpa bingung istilah teknis.`,
       () =>
-        `Intinya begini: pembahasan ${topic}${entityNote} tadi dipakai supaya proses evaluasi, cek waktu, dan laporan ke grup jadi lebih praktis.`,
+        `Intinya begini: pembahasan **${topic}**${entityNote} tadi dipakai supaya proses evaluasi, cek waktu, dan laporan ke grup jadi lebih praktis.`,
     ];
   }
 
@@ -1763,7 +2041,8 @@ function pickFromPool(
     mathExpr?: string | null;
     mathSpoken?: string | null;
     mathDivideByZero?: boolean;
-  }
+  },
+  fallbackMenuTurn?: number
 ): LocalChatReply {
   const blocked = new Set<string>(memoryIn.recentReplyIds);
   if (ctx.lastReplyKey) blocked.add(ctx.lastReplyKey);
@@ -1790,14 +2069,21 @@ function pickFromPool(
   const enriched = `${rawReply}${buildLiveStateSuffix(category, live)}`;
   const reply = applyTone(enriched, tone);
 
-  const nextMemory = pushMemoryTurn(memoryIn, {
-    intent: category,
-    topic,
-    entity,
-    replyId: chosen.key,
-    tone,
-    ...(mathPatch ?? {}),
-  });
+  const nextMemory: LocalChatMemoryState = {
+    ...pushMemoryTurn(memoryIn, {
+      intent: category,
+      topic,
+      entity,
+      replyId: chosen.key,
+      tone,
+      ...(mathPatch ?? {}),
+    }),
+    turnCount: memoryIn.turnCount + 1,
+    lastFallbackMenuTurn:
+      typeof fallbackMenuTurn === "number"
+        ? fallbackMenuTurn
+        : memoryIn.lastFallbackMenuTurn,
+  };
   moduleMemoryState = nextMemory;
 
   return {
@@ -1859,6 +2145,8 @@ export function isLikelyTranscript(rawText: string): boolean {
   return false;
 }
 
+const FALLBACK_COOLDOWN_TURNS = 4;
+
 /**
  * Menghasilkan balasan lokal natural tanpa memanggil API Gemini/OpenRouter/FreeAI
  * ketika pengguna mengirim pesan di Evaluasi Baru tanpa melampirkan video/audio.
@@ -1872,8 +2160,9 @@ export function generateLocalReply(
   const live = resolveLiveState(ctx);
   const tone = detectTone(raw, memoryIn.lastTone);
   const entity = extractEntity(raw, memoryIn.lastEntity);
+  const nextTurnNumber = memoryIn.turnCount + 1;
 
-  // 1. Chained math using lastMathResult ("tambah 50", "kali 2", "dibagi 3")
+  // 1. Math / chained math / SLA MM:SS / percentage
   const chained = solveChainedMath(raw, memoryIn.lastMathResult);
   if (chained) {
     return pickFromPool(
@@ -1895,7 +2184,6 @@ export function generateLocalReply(
     );
   }
 
-  // 2. Full offline math / percentage / BRI SLA duration
   const mathResult = solveOfflineMath(raw);
   if (mathResult) {
     return pickFromPool(
@@ -1917,7 +2205,21 @@ export function generateLocalReply(
     );
   }
 
-  // 3. Short contextual follow-ups ("caranya?", "contohnya?", "terus?", "maksudnya?", "lainnya", "ulang")
+  // 2. Exact ping / interjections ("p", "pp", "woi", "halo", "min", "online")
+  if (detectExactPing(raw)) {
+    return pickFromPool(
+      "ping",
+      REPLY_BANK.ping,
+      ctx,
+      0.95,
+      memoryIn,
+      tone,
+      "sapaan",
+      entity
+    );
+  }
+
+  // 3. Context follow-up ("caranya?", "contohnya?", "terus?", "maksudnya?", "hah?", "lainnya", "ulang")
   const followupKind = detectShortFollowup(raw);
   if (followupKind && memoryIn.lastIntent) {
     const pool = buildContextualFollowupPool(followupKind, memoryIn, live);
@@ -1935,22 +2237,56 @@ export function generateLocalReply(
     }
   }
 
-  // 4. Weighted NLU intent scoring
+  // 4. Frustration / banter / testing / bot-identity (strictly before technical/domain intents)
+  const socialCheck = detectFrustrationOrTesting(raw);
+  if (socialCheck) {
+    return pickFromPool(
+      socialCheck,
+      REPLY_BANK[socialCheck],
+      ctx,
+      0.92,
+      memoryIn,
+      tone,
+      socialCheck === "testing_identity" ? "status asisten" : "obrolan santai",
+      entity
+    );
+  }
+
+  // 5 & 6. BRI roleplay domain + general small-talk via weighted scoring
   const normalized = normalizeIndonesianText(raw);
   const scored = scoreIntents(normalized);
   const top = scored[0];
 
   if (!top || top.score < MIN_INTENT_SCORE) {
+    const canShowMenu =
+      memoryIn.lastFallbackMenuTurn === null ||
+      nextTurnNumber - memoryIn.lastFallbackMenuTurn >= FALLBACK_COOLDOWN_TURNS;
+
+    if (canShowMenu) {
+      return pickFromPool(
+        "fallback",
+        REPLY_BANK.fallback,
+        ctx,
+        top ? Number(Math.min(0.49, top.score / 10).toFixed(2)) : 0,
+        memoryIn,
+        tone,
+        memoryIn.lastTopic,
+        entity,
+        DEFAULT_SUGGESTIONS,
+        undefined,
+        nextTurnNumber
+      );
+    }
+
     return pickFromPool(
       "fallback",
-      REPLY_BANK.fallback,
+      SHORT_FALLBACK_REPLIES,
       ctx,
       top ? Number(Math.min(0.49, top.score / 10).toFixed(2)) : 0,
       memoryIn,
       tone,
       memoryIn.lastTopic,
-      entity,
-      DEFAULT_SUGGESTIONS
+      entity
     );
   }
 
