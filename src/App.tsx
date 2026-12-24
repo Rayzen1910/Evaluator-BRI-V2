@@ -709,13 +709,66 @@ export default function App() {
 
   const handleAttachFile = async (file: File) => {
     setErrorBanner(null);
-    const hasMime = Boolean(file.type && file.type.trim());
-    const isSupported = hasMime
-      ? file.type.startsWith("video/") || file.type.startsWith("audio/")
-      : ALLOWED_MEDIA_EXTENSIONS.test(file.name);
-    if (!isSupported) {
-      setErrorBanner(MSG_UNSUPPORTED_MEDIA);
-      return;
+    const mime = file.type?.trim().toLowerCase() ?? "";
+    const isMediaMime = mime.startsWith("video/") || mime.startsWith("audio/");
+    const isFallbackMime = mime === "" || mime === "application/octet-stream";
+
+    if (!isMediaMime) {
+      if (!isFallbackMime || !ALLOWED_MEDIA_EXTENSIONS.test(file.name)) {
+        setErrorBanner(MSG_UNSUPPORTED_MEDIA);
+        return;
+      }
+      let hasValidHeader = false;
+      try {
+        const bytes = new Uint8Array(await file.slice(0, 16).arrayBuffer());
+        const isFtyp =
+          bytes.length >= 8 &&
+          bytes[4] === 0x66 &&
+          bytes[5] === 0x74 &&
+          bytes[6] === 0x79 &&
+          bytes[7] === 0x70;
+        const isId3 =
+          bytes.length >= 3 &&
+          bytes[0] === 0x49 &&
+          bytes[1] === 0x44 &&
+          bytes[2] === 0x33;
+        const isMp3Sync =
+          bytes.length >= 2 && bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0;
+        const isRiffWav =
+          bytes.length >= 12 &&
+          bytes[0] === 0x52 &&
+          bytes[1] === 0x49 &&
+          bytes[2] === 0x46 &&
+          bytes[3] === 0x46 &&
+          bytes[8] === 0x57 &&
+          bytes[9] === 0x41 &&
+          bytes[10] === 0x56 &&
+          bytes[11] === 0x45;
+        const isOgg =
+          bytes.length >= 4 &&
+          bytes[0] === 0x4f &&
+          bytes[1] === 0x67 &&
+          bytes[2] === 0x67 &&
+          bytes[3] === 0x53;
+        const isEbml =
+          bytes.length >= 4 &&
+          bytes[0] === 0x1a &&
+          bytes[1] === 0x45 &&
+          bytes[2] === 0xdf &&
+          bytes[3] === 0xa3;
+        const isAdts =
+          bytes.length >= 2 &&
+          bytes[0] === 0xff &&
+          (bytes[1] === 0xf1 || bytes[1] === 0xf9);
+        hasValidHeader =
+          isFtyp || isId3 || isMp3Sync || isRiffWav || isOgg || isEbml || isAdts;
+      } catch {
+        hasValidHeader = false;
+      }
+      if (!hasValidHeader) {
+        setErrorBanner(MSG_UNSUPPORTED_MEDIA);
+        return;
+      }
     }
     // Batas 25 MB hanya untuk jalur server; kunci sendiri melewati batas itu.
     if (!hasDirectKey && file.size > 25 * 1024 * 1024) {
