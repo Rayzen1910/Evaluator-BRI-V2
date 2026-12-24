@@ -61,6 +61,8 @@ export interface EvaluationSession {
   userNote: string;
   evaluation: EvaluationResult;
   followUps: FollowUpMessage[];
+  workflowStatus?: "analyzing" | "unread" | "done";
+  errorMessage?: string;
 }
 
 export interface ScriptFile {

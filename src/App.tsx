@@ -113,17 +113,47 @@ function formatRoleplayTitle(role: string): string {
   return cleaned ? `Video roleplay ${cleaned}` : "Video roleplay";
 }
 
+function createPlaceholderEvaluation(
+  role: string,
+  unitName: string,
+  duration: string
+): EvaluationResult {
+  return {
+    staffName: "-",
+    role: role || "Layanan",
+    unitName: unitName || "Unit Sukorame",
+    duration: duration || "00:00",
+    overallStatus: "Perlu Perbaikan",
+    summary: "Sedang menganalisis rekaman roleplay...",
+    kpis: [],
+    transcript: [],
+    checklist: [],
+    visualNotes: "",
+    fullExplanation: "",
+  };
+}
+
 function normalizeSessions(list: EvaluationSession[]): EvaluationSession[] {
   return list.map((s) => {
-    if (/^Video\s+roleplay\b/i.test(s.sidebarLabel)) {
-      return s;
-    }
+    const needsTitle = !/^Video\s+roleplay\b/i.test(s.sidebarLabel);
     const baseRole = s.evaluation?.role || s.selectedRole || "Layanan";
-    const title = formatRoleplayTitle(baseRole);
+    const title = needsTitle ? formatRoleplayTitle(baseRole) : s.sidebarLabel;
+    const isStaleAnalyzing = s.workflowStatus === "analyzing";
+    const nextWorkflowStatus: EvaluationSession["workflowStatus"] =
+      s.workflowStatus === "unread" ? "unread" : "done";
+
     return {
       ...s,
       sidebarLabel: title,
-      headerTitle: title,
+      headerTitle: needsTitle ? title : s.headerTitle,
+      workflowStatus: isStaleAnalyzing ? "done" : nextWorkflowStatus,
+      ...(isStaleAnalyzing
+        ? {
+            errorMessage:
+              s.errorMessage ||
+              "Analisis sebelumnya terhenti saat halaman dimuat ulang. Silakan kirim ulang.",
+          }
+        : {}),
     };
   });
 }
@@ -239,6 +269,10 @@ export default function App() {
   });
 
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const activeSessionIdRef = useRef<string | null>(activeSessionId);
+  useEffect(() => {
+    activeSessionIdRef.current = activeSessionId;
+  }, [activeSessionId]);
   const storageLoadedRef = useRef(false);
 
   const [modalOpen, setModalOpen] = useState(false);
@@ -909,18 +943,15 @@ export default function App() {
 
   const handleNewEvaluation = () => {
     lastDraftRef.current = null;
-    activeRunIdRef.current += 1;
     if (localReplyTimerRef.current !== null) {
       window.clearTimeout(localReplyTimerRef.current);
       localReplyTimerRef.current = null;
     }
     lastLocalReplyKeyRef.current = undefined;
-    abortRef.current?.abort();
-    abortRef.current = null;
     attachTokenRef.current += 1;
-    setPendingTurn(null);
-    setSubmitting(false);
+    activeSessionIdRef.current = null;
     setActiveSessionId(null);
+    setPendingTurn(null);
     try {
       window.sessionStorage.removeItem("bri_active_session_id");
     } catch {
@@ -934,12 +965,6 @@ export default function App() {
     setComposerText("");
     setAttachedFile(null);
     setAttachedDuration(undefined);
-  };
-
-  const handleTogglePinSession = (id: string) => {
-    setSessions((prev) =>
-      prev.map((s) => (s.id === id ? { ...s, pinned: !s.pinned } : s))
-    );
   };
 
   const handleRenameSession = (id: string, newTitle: string) => {
@@ -1219,19 +1244,39 @@ export default function App() {
     const controller = new AbortController();
     abortRef.current = controller;
 
-    attachTokenRef.current += 1;
-    lastDraftRef.current = { text: rawInputText, file: fileToSend, duration: durToSend };
-    setPendingTurn({
-      type: "eval",
-      text: noteToSend,
-      fileName: fileToSend?.name,
-      duration: durToSend,
-      fileKind: fileToSend
+    const startTime = Date.now();
+    const targetSessionId = `sess-${startTime}`;
+    const initialTitle = formatRoleplayTitle(roleToSend);
+    const analyzingSession: EvaluationSession = {
+      id: targetSessionId,
+      group: getGroupForTimestamp(startTime),
+      sidebarLabel: initialTitle,
+      headerTitle: initialTitle,
+      createdAt: startTime,
+      attachmentName: fileToSend?.name,
+      attachmentDuration: durToSend,
+      attachmentKind: fileToSend
         ? fileToSend.type.startsWith("audio/")
           ? "audio"
           : "video"
-        : undefined,
-    });
+        : "text",
+      selectedRole: roleToSend,
+      userNote: noteToSend,
+      evaluation: createPlaceholderEvaluation(
+        roleToSend,
+        settings.unitName || "Unit Sukorame",
+        durToSend || "00:00"
+      ),
+      followUps: [],
+      workflowStatus: "analyzing",
+    };
+
+    attachTokenRef.current += 1;
+    lastDraftRef.current = { text: rawInputText, file: fileToSend, duration: durToSend };
+    setSessions((prev) => [analyzingSession, ...prev]);
+    activeSessionIdRef.current = targetSessionId;
+    setActiveSessionId(targetSessionId);
+    setPendingTurn(null);
     setComposerText("");
     setAttachedFile(null);
     setAttachedDuration(undefined);
@@ -1251,6 +1296,14 @@ export default function App() {
       .filter((s) => s.active)
       .map((s) => ({ name: s.name, content: s.content }));
     let attemptCount = 0;
+
+    const removeAnalyzingSession = () => {
+      setSessions((prev) => prev.filter((s) => s.id !== targetSessionId));
+      if (activeSessionIdRef.current === targetSessionId) {
+        activeSessionIdRef.current = null;
+        setActiveSessionId(null);
+      }
+    };
 
     try {
       if (!hasDirectKey) {
@@ -1284,6 +1337,7 @@ export default function App() {
           if (controller.signal.aborted || isStale() || isAbortError(extractErr)) {
             throw extractErr;
           }
+          removeAnalyzingSession();
           setComposerText(rawInputText);
           setAttachedFile(fileToSend);
           setAttachedDuration(durToSend);
@@ -1298,6 +1352,7 @@ export default function App() {
         }
       }
       if (isStale() || controller.signal.aborted) {
+        removeAnalyzingSession();
         if (isStale()) return;
         setComposerText(rawInputText);
         setAttachedFile(fileToSend);
@@ -1346,45 +1401,50 @@ export default function App() {
       if (!evaluation) {
         throw new Error("Evaluasi belum menghasilkan data. Silakan coba lagi.");
       }
-      if (isStale()) return;
+      if (isStale()) {
+        removeAnalyzingSession();
+        return;
+      }
       if (controller.signal.aborted) {
+        removeAnalyzingSession();
         setComposerText(rawInputText);
         setAttachedFile(fileToSend);
         setAttachedDuration(durToSend);
         setNoticeBanner("Proses dihentikan.");
         return;
       }
-      const now = Date.now();
-      const roleplayTitle = formatRoleplayTitle(evaluation.role || roleToSend);
-      const newSession: EvaluationSession = {
-        id: `sess-${now}`,
-        group: getGroupForTimestamp(now),
-        sidebarLabel: roleplayTitle,
-        headerTitle: roleplayTitle,
-        createdAt: now,
-        attachmentName: fileToSend?.name,
-        attachmentDuration: durToSend || evaluation.duration,
-        attachmentKind: fileToSend
-          ? fileToSend.type.startsWith("audio/")
-            ? "audio"
-            : "video"
-          : "text",
-        selectedRole: evaluation.role || roleToSend,
-        userNote: noteToSend,
-        evaluation,
-        followUps: [],
-      };
 
-      setSessions((prev) => [newSession, ...prev]);
-      setActiveSessionId(newSession.id);
-      window.setTimeout(() => {
-        threadEndRef.current?.scrollIntoView({ behavior: "smooth" });
-      }, 80);
+      const roleplayTitle = formatRoleplayTitle(evaluation.role || roleToSend);
+      const isViewingTarget = activeSessionIdRef.current === targetSessionId;
+      setSessions((prev) =>
+        prev.map((s) =>
+          s.id === targetSessionId
+            ? {
+                ...s,
+                sidebarLabel: roleplayTitle,
+                headerTitle: roleplayTitle,
+                attachmentDuration: durToSend || evaluation.duration,
+                selectedRole: evaluation.role || roleToSend,
+                evaluation,
+                workflowStatus: isViewingTarget ? "done" : "unread",
+                errorMessage: undefined,
+              }
+            : s
+        )
+      );
+      if (isViewingTarget) {
+        window.setTimeout(() => {
+          threadEndRef.current?.scrollIntoView({ behavior: "smooth" });
+        }, 80);
+      }
     } catch (err) {
+      removeAnalyzingSession();
       if (isStale()) return;
-      setComposerText(rawInputText);
-      setAttachedFile(fileToSend);
-      setAttachedDuration(durToSend);
+      if (activeSessionIdRef.current === null) {
+        setComposerText(rawInputText);
+        setAttachedFile(fileToSend);
+        setAttachedDuration(durToSend);
+      }
       if (controller.signal.aborted || isAbortError(err)) {
         setNoticeBanner("Proses dihentikan.");
       } else {
@@ -1696,11 +1756,18 @@ export default function App() {
         onCloseMobile={() => setMobileMenuOpen(false)}
         onNewEvaluation={handleNewEvaluation}
         onSelectSession={(id) => {
+          activeSessionIdRef.current = id;
           setActiveSessionId(id);
+          setSessions((prev) =>
+            prev.map((s) =>
+              s.id === id && s.workflowStatus === "unread"
+                ? { ...s, workflowStatus: "done" }
+                : s
+            )
+          );
           setErrorBanner(null);
           setApiFailure(null);
         }}
-        onTogglePinSession={handleTogglePinSession}
         onRenameSession={handleRenameSession}
         onDeleteSession={handleDeleteSession}
         onOpenModal={(tab) => {
@@ -2156,15 +2223,39 @@ export default function App() {
 
                 {/* Assistant Structured Audit Card (Left-aligned) */}
                 <div className="anim-fade-up flex flex-col gap-2">
-                  <EvaluationCard
-                    session={activeSession}
-                    onCopyWa={() => void handleCopyWa("card")}
-                    waCopied={cardWaCopied}
-                    onOpenGeminiCheck={() => setGeminiCheckOpen(true)}
-                  />
-                  <p className="text-[12px] leading-[16px] font-medium text-light-on-surface-muted pl-1">
-                    Ada yang mau ditanyakan dari video ini? Tulis di bawah.
-                  </p>
+                  {activeSession.workflowStatus === "analyzing" ? (
+                    <div className="rounded-[16px] bg-light-surface border border-light-border p-5 flex items-center gap-3">
+                      <span
+                        className="inline-block w-4 h-4 rounded-full border-2 border-primary/25 border-t-primary animate-spin shrink-0"
+                        aria-hidden="true"
+                      />
+                      <div className="min-w-0">
+                        <p className="text-[14px] leading-[20px] font-semibold text-light-on-surface">
+                          Sedang dianalisis...
+                        </p>
+                        <p className="text-[13px] leading-[18px] text-light-on-surface-muted">
+                          {submitLabel || "Kamu bisa berpindah riwayat lain sambil menunggu hasil selesai."}
+                        </p>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      {activeSession.errorMessage && (
+                        <div className="rounded-[12px] bg-warning/10 border border-warning/30 px-4 py-3 text-[13px] leading-[18px] text-warning">
+                          {activeSession.errorMessage}
+                        </div>
+                      )}
+                      <EvaluationCard
+                        session={activeSession}
+                        onCopyWa={() => void handleCopyWa("card")}
+                        waCopied={cardWaCopied}
+                        onOpenGeminiCheck={() => setGeminiCheckOpen(true)}
+                      />
+                      <p className="text-[12px] leading-[16px] font-medium text-light-on-surface-muted pl-1">
+                        Ada yang mau ditanyakan dari video ini? Tulis di bawah.
+                      </p>
+                    </>
+                  )}
                 </div>
 
                 {/* Follow-up Q&A Thread */}

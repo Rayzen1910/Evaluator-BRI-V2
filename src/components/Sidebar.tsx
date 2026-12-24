@@ -1,10 +1,9 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   FileText,
+  Loader2,
   MoreVertical,
   Pencil,
-  Pin,
-  PinOff,
   Plus,
   Settings,
   Trash2,
@@ -21,13 +20,10 @@ interface SidebarProps {
   onCloseMobile: () => void;
   onNewEvaluation: () => void;
   onSelectSession: (id: string) => void;
-  onTogglePinSession: (id: string) => void;
   onRenameSession: (id: string, newTitle: string) => void;
   onDeleteSession: (id: string) => void;
   onOpenModal: (tab: "skrip" | "pengaturan") => void;
 }
-
-const GROUPS: Array<EvaluationSession["group"]> = ["Hari Ini", "Kemarin", "Sebelumnya"];
 
 export const Sidebar: React.FC<SidebarProps> = ({
   sessions,
@@ -38,7 +34,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onCloseMobile,
   onNewEvaluation,
   onSelectSession,
-  onTogglePinSession,
   onRenameSession,
   onDeleteSession,
   onOpenModal,
@@ -107,25 +102,56 @@ export const Sidebar: React.FC<SidebarProps> = ({
     setEditingTitle("");
   };
 
-  const pinnedSessions = sessions.filter((s) => Boolean(s.pinned));
-  const unpinnedSessions = sessions.filter((s) => !s.pinned);
+  const sortedSessions = [...sessions].sort((a, b) => b.createdAt - a.createdAt);
+  const analyzingSessions = sortedSessions.filter((s) => s.workflowStatus === "analyzing");
+  const unreadSessions = sortedSessions.filter((s) => s.workflowStatus === "unread");
+  const doneSessions = sortedSessions.filter(
+    (s) => s.workflowStatus !== "analyzing" && s.workflowStatus !== "unread"
+  );
 
-  const renderSessionRow = (session: EvaluationSession, isPast: boolean, variant: "desktop" | "mobile" = "desktop") => {
+  const renderSessionIndicator = (session: EvaluationSession) => {
+    if (session.workflowStatus === "analyzing") {
+      return (
+        <Loader2
+          className="w-3.5 h-3.5 text-primary animate-spin shrink-0"
+          aria-label="Sedang dianalisis"
+        />
+      );
+    }
+    if (session.workflowStatus === "unread") {
+      return (
+        <span
+          className="w-2 h-2 rounded-full bg-primary shrink-0"
+          aria-label="Belum dilihat"
+        />
+      );
+    }
+    return (
+      <span
+        className={`w-2 h-2 rounded-full shrink-0 ${statusDotClass(
+          session.evaluation.overallStatus
+        )}`}
+        aria-label={session.evaluation.overallStatus}
+      />
+    );
+  };
+
+  const renderSessionRow = (
+    session: EvaluationSession,
+    variant: "desktop" | "mobile" = "desktop"
+  ) => {
     const isActive = session.id === activeSessionId;
     const isMenuOpen = openMenuId === session.id;
     const isEditing = editingId === session.id;
     const isMobile = variant === "mobile";
+    const isAnalyzing = session.workflowStatus === "analyzing";
+    const isUnread = session.workflowStatus === "unread";
 
     return (
       <li key={session.id} className="relative group" data-sidebar-menu={isMenuOpen ? "true" : undefined}>
         {isEditing ? (
           <div className="flex items-center gap-2 px-2 py-1.5 rounded-[10px] bg-light-surface-subtle border border-primary/40">
-            <span
-              className={`w-2 h-2 rounded-full shrink-0 ${statusDotClass(
-                session.evaluation.overallStatus
-              )}`}
-              aria-label={session.evaluation.overallStatus}
-            />
+            {renderSessionIndicator(session)}
             <input
               ref={editInputRef}
               type="text"
@@ -159,24 +185,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   ? `min-h-[48px] pl-3 pr-11 py-3 rounded-[12px] ${
                       isActive
                         ? "bg-primary-tint text-on-primary-tint font-medium"
+                        : isUnread
+                        ? "text-[var(--text-primary)] font-semibold hover:bg-[var(--bg-surface-muted)]"
                         : "text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)]"
                     }`
                   : `pl-2.5 pr-8 py-2 rounded-[10px] ${
                       isActive
                         ? "bg-primary-tint text-on-primary-tint font-medium"
-                        : isPast
-                        ? "text-light-on-surface-muted hover:bg-light-surface-subtle hover:text-light-on-surface"
+                        : isUnread
+                        ? "text-light-on-surface font-semibold hover:bg-light-surface-subtle"
                         : "text-light-on-surface hover:bg-light-surface-subtle"
                     }`
               }`}
             >
+              {renderSessionIndicator(session)}
               <span
-                className={`w-2 h-2 rounded-full shrink-0 ${statusDotClass(
-                  session.evaluation.overallStatus
-                )}`}
-                aria-label={session.evaluation.overallStatus}
-              />
-              <span className="text-[14px] leading-[20px] truncate">
+                className={`text-[14px] leading-[20px] truncate ${
+                  isAnalyzing ? "animate-pulse" : ""
+                }`}
+              >
                 {session.sidebarLabel}
               </span>
             </button>
@@ -194,18 +221,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   return;
                 }
                 const rect = e.currentTarget.getBoundingClientRect();
-                const top = Math.min(rect.top, window.innerHeight - 160);
-                // Near the right edge, anchor to the viewport so the popover never overflows off-screen.
+                const top = Math.min(rect.top, window.innerHeight - 130);
                 const nearRightEdge = rect.right + 8 + 156 > window.innerWidth - 12;
                 setMenuPos(
                   isMobile || nearRightEdge ? { top, right: 12 } : { top, left: rect.right + 8 }
                 );
                 setOpenMenuId(session.id);
               }}
-              className={`absolute ${isMobile ? "right-1" : "right-1"} inline-flex items-center justify-center rounded-[8px] transition-opacity duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
-                isMobile
-                  ? "w-10 h-10 opacity-100"
-                  : "w-7 h-7"
+              className={`absolute right-1 inline-flex items-center justify-center rounded-[8px] transition-opacity duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                isMobile ? "w-10 h-10 opacity-100" : "w-7 h-7"
               } ${
                 !isMobile && (isMenuOpen || isActive)
                   ? "opacity-100"
@@ -232,41 +256,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
             style={{ position: "fixed", left: menuPos.left, right: menuPos.right, top: menuPos.top }}
             className="anim-menu-pop fixed z-50 min-w-[156px] max-w-[calc(100vw-24px)] rounded-[12px] bg-white border border-slate-200 shadow-[0_8px_24px_rgba(15,23,42,0.12)] py-1"
           >
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                onTogglePinSession(session.id);
-                closeMenu();
-              }}
-              className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-[13px] leading-[18px] text-slate-700 hover:bg-slate-50 transition-colors"
-            >
-              {session.pinned ? (
-                <>
-                  <PinOff className="w-3.5 h-3.5 text-slate-500 shrink-0" aria-hidden="true" />
-                  <span>Lepaskan</span>
-                </>
-              ) : (
-                <>
-                  <Pin className="w-3.5 h-3.5 text-slate-500 shrink-0" aria-hidden="true" />
-                  <span>Sematkan</span>
-                </>
-              )}
-            </button>
-
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                closeMenu();
-                setEditingId(session.id);
-                setEditingTitle(session.sidebarLabel);
-              }}
-              className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-[13px] leading-[18px] text-slate-700 hover:bg-slate-50 transition-colors"
-            >
-              <Pencil className="w-3.5 h-3.5 text-slate-500 shrink-0" aria-hidden="true" />
-              <span>Ganti nama</span>
-            </button>
+            {!isAnalyzing && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  closeMenu();
+                  setEditingId(session.id);
+                  setEditingTitle(session.sidebarLabel);
+                }}
+                className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-[13px] leading-[18px] text-slate-700 hover:bg-slate-50 transition-colors"
+              >
+                <Pencil className="w-3.5 h-3.5 text-slate-500 shrink-0" aria-hidden="true" />
+                <span>Ganti nama</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -283,6 +287,63 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
         )}
       </li>
+    );
+  };
+
+  const renderWorkflowSections = (variant: "desktop" | "mobile") => {
+    const isMobile = variant === "mobile";
+    const headingClass = isMobile
+      ? "px-3 pb-1.5 flex items-center justify-between text-[12px] leading-[16px] font-semibold tracking-[0.2px] text-[var(--text-secondary)]"
+      : "px-2 pb-1 flex items-center justify-between text-[12px] leading-[14px] font-semibold tracking-[0.2px] text-light-on-surface-muted";
+    const listClass = isMobile ? "flex flex-col gap-0.5" : "flex flex-col gap-1";
+
+    return (
+      <>
+        {analyzingSessions.length > 0 && (
+          <div>
+            <p className={headingClass}>
+              <span className="inline-flex items-center gap-1.5">
+                <Loader2 className="w-3 h-3 text-primary animate-spin shrink-0" aria-hidden="true" />
+                <span>Sedang Dianalisis</span>
+              </span>
+              <span className="px-1.5 py-0.5 rounded-full bg-primary-tint text-on-primary-tint text-[11px] leading-[12px] font-semibold tabular-nums">
+                {analyzingSessions.length}
+              </span>
+            </p>
+            <ul className={listClass}>
+              {analyzingSessions.map((session) => renderSessionRow(session, variant))}
+            </ul>
+          </div>
+        )}
+
+        {unreadSessions.length > 0 && (
+          <div>
+            <p className={headingClass}>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-primary shrink-0" aria-hidden="true" />
+                <span>Belum Dilihat</span>
+              </span>
+              <span className="px-1.5 py-0.5 rounded-full bg-primary text-on-primary text-[11px] leading-[12px] font-semibold tabular-nums">
+                {unreadSessions.length}
+              </span>
+            </p>
+            <ul className={listClass}>
+              {unreadSessions.map((session) => renderSessionRow(session, variant))}
+            </ul>
+          </div>
+        )}
+
+        {doneSessions.length > 0 && (
+          <div>
+            <p className={headingClass}>
+              <span>Selesai</span>
+            </p>
+            <ul className={listClass}>
+              {doneSessions.map((session) => renderSessionRow(session, variant))}
+            </ul>
+          </div>
+        )}
+      </>
     );
   };
 
@@ -367,35 +428,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </p>
           </div>
         ) : (
-          <>
-            {pinnedSessions.length > 0 && (
-              <div>
-                <p className="px-2 pb-1 text-[12px] leading-[14px] font-semibold tracking-[0.2px] text-light-on-surface-muted">
-                  Disematkan
-                </p>
-                <ul className="flex flex-col gap-1">
-                  {pinnedSessions.map((session) => renderSessionRow(session, false))}
-                </ul>
-              </div>
-            )}
-
-            {GROUPS.map((groupName) => {
-              const items = unpinnedSessions.filter((s) => s.group === groupName);
-              if (items.length === 0) return null;
-              const isPast = groupName !== "Hari Ini";
-
-              return (
-                <div key={groupName}>
-                  <p className="px-2 pb-1 text-[12px] leading-[14px] font-semibold tracking-[0.2px] text-light-on-surface-muted">
-                    {groupName}
-                  </p>
-                  <ul className="flex flex-col gap-1">
-                    {items.map((session) => renderSessionRow(session, isPast))}
-                  </ul>
-                </div>
-              );
-            })}
-          </>
+          renderWorkflowSections("desktop")
         )}
       </div>
 
@@ -460,34 +493,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <p className="text-[13px] text-[var(--text-secondary)]">Belum ada riwayat evaluasi.</p>
           </div>
         ) : (
-          <>
-            {pinnedSessions.length > 0 && (
-              <div>
-                <p className="px-3 pb-1.5 flex items-center justify-between text-[12px] leading-[16px] font-semibold tracking-[0.2px] text-[var(--text-secondary)]">
-                  <span>Disematkan</span>
-                  <Pin className="w-3.5 h-3.5 opacity-70" aria-hidden="true" />
-                </p>
-                <ul className="flex flex-col gap-0.5">
-                  {pinnedSessions.map((session) => renderSessionRow(session, false, "mobile"))}
-                </ul>
-              </div>
-            )}
-
-            {GROUPS.map((groupName) => {
-              const items = unpinnedSessions.filter((s) => s.group === groupName);
-              if (items.length === 0) return null;
-              return (
-                <div key={groupName}>
-                  <p className="px-3 pb-1.5 text-[12px] leading-[16px] font-semibold tracking-[0.2px] text-[var(--text-secondary)]">
-                    {groupName}
-                  </p>
-                  <ul className="flex flex-col gap-0.5">
-                    {items.map((session) => renderSessionRow(session, groupName !== "Hari Ini", "mobile"))}
-                  </ul>
-                </div>
-              );
-            })}
-          </>
+          renderWorkflowSections("mobile")
         )}
       </div>
 
