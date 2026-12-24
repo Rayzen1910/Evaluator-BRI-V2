@@ -1,5 +1,5 @@
 import React, { useEffect } from "react";
-import { ArrowLeft, Check, Crown, Sparkles, X, Zap } from "lucide-react";
+import { Check, Crown, Sparkles, X, Zap } from "lucide-react";
 
 export interface SubscriptionPlan {
   id: "free" | "plus" | "pro" | "ultra" | "max";
@@ -140,16 +140,7 @@ export const PricingModal: React.FC<PricingModalProps> = ({
     >
       <div className="min-h-full w-full max-w-[1240px] mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10 flex flex-col gap-6 sm:gap-8">
         {/* Top bar */}
-        <div className="flex items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={onClose}
-            className="inline-flex items-center gap-2 px-3 py-2 rounded-[10px] bg-light-surface border border-light-border text-[13px] leading-[18px] font-medium text-light-on-surface hover:bg-light-surface-subtle transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-          >
-            <ArrowLeft className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>Kembali</span>
-          </button>
-
+        <div className="flex items-center justify-end gap-3">
           <button
             type="button"
             onClick={onClose}
