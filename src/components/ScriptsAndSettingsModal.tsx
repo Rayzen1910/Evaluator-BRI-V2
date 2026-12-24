@@ -62,6 +62,45 @@ function splitAndDedupeApiKeys(
 const SCRIPT_PACK_FORMAT = "evaluator-bri-script-pack";
 const HISTORY_BACKUP_FORMAT = "evaluator-bri-history-backup";
 
+function normalizeScriptContent(content: string): string {
+  return content.replace(/\r\n/g, "\n").trim();
+}
+
+function legacyDuplicateKey(name: string, sizeLabel: string): string {
+  return `${name.trim().toLowerCase()}|${sizeLabel}`;
+}
+
+async function computeContentHash(content: string): Promise<string | undefined> {
+  if (typeof crypto === "undefined" || !crypto.subtle) return undefined;
+  const normalized = normalizeScriptContent(content);
+  const bytes = new TextEncoder().encode(normalized);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+async function buildSeenScriptSets(scripts: ScriptFile[]): Promise<{
+  seenHashes: Set<string>;
+  seenLegacyKeys: Set<string>;
+}> {
+  const seenHashes = new Set<string>();
+  const seenLegacyKeys = new Set<string>();
+  for (const s of scripts) {
+    if (s.contentHash) {
+      seenHashes.add(s.contentHash);
+      continue;
+    }
+    const computed = await computeContentHash(s.content);
+    if (computed) {
+      seenHashes.add(computed);
+    } else {
+      seenLegacyKeys.add(legacyDuplicateKey(s.name, s.sizeLabel));
+    }
+  }
+  return { seenHashes, seenLegacyKeys };
+}
+
 function downloadJsonFile(filename: string, payload: unknown): void {
   const blob = new Blob([JSON.stringify(payload, null, 2)], {
     type: "application/json;charset=utf-8",
@@ -493,27 +532,30 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
     const errors: string[] = [];
     let skippedDuplicates = 0;
 
-    const duplicateKey = (name: string, size: string) =>
-      `${name.trim().toLowerCase()}|${size}`;
-    const seenKeys = new Set(
-      scripts.map((s) => duplicateKey(s.name, s.sizeLabel))
-    );
+    // Check duplicates against ALL scripts (active and inactive).
+    const { seenHashes, seenLegacyKeys } = await buildSeenScriptSets(scripts);
 
     for (const file of files) {
-      const key = duplicateKey(file.name, formatBytes(file.size));
-      if (seenKeys.has(key)) {
-        skippedDuplicates += 1;
-        continue;
-      }
-      seenKeys.add(key);
+      const sizeLabel = formatBytes(file.size);
+      const fallbackKey = legacyDuplicateKey(file.name, sizeLabel);
       try {
         const content = await extractScriptText(file);
+        const contentHash = await computeContentHash(content);
+        const isDuplicate = contentHash
+          ? seenHashes.has(contentHash)
+          : seenLegacyKeys.has(fallbackKey);
+        if (isDuplicate) {
+          skippedDuplicates += 1;
+          continue;
+        }
+        if (contentHash) { seenHashes.add(contentHash); } else { seenLegacyKeys.add(fallbackKey); }
         added.push({
           id: `script-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           name: file.name,
-          sizeLabel: formatBytes(file.size),
+          sizeLabel,
           active: true,
           content,
+          ...(contentHash ? { contentHash } : {}),
           uploadedAt: Date.now(),
         });
       } catch (err) {
@@ -586,33 +628,30 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
         return;
       }
 
-      const duplicateKey = (name: string, size: string) =>
-        `${name.trim().toLowerCase()}|${size}`;
-      const contentKey = (name: string, content: string) =>
-        `${name.trim().toLowerCase()}|${content.trim()}`;
-
       // Check duplicates against ALL scripts (active and inactive).
       const existingIds = new Set(scripts.map((s) => s.id));
-      const seenKeys = new Set(
-        scripts.map((s) => duplicateKey(s.name, s.sizeLabel))
-      );
-      const seenContents = new Set(
-        scripts.map((s) => contentKey(s.name, s.content))
-      );
+      const { seenHashes, seenLegacyKeys } = await buildSeenScriptSets(scripts);
 
       const added: ScriptFile[] = [];
       let skippedDuplicates = 0;
       const now = Date.now();
 
-      parsed.valid.forEach((incoming, idx) => {
-        const key = duplicateKey(incoming.name, incoming.sizeLabel);
-        const cKey = contentKey(incoming.name, incoming.content);
-        if (seenKeys.has(key) || seenContents.has(cKey)) {
+      for (let idx = 0; idx < parsed.valid.length; idx += 1) {
+        const incoming = parsed.valid[idx];
+        const fallbackKey = legacyDuplicateKey(incoming.name, incoming.sizeLabel);
+        const contentHash = await computeContentHash(incoming.content);
+        const isDuplicate = contentHash
+          ? seenHashes.has(contentHash)
+          : seenLegacyKeys.has(fallbackKey);
+        if (isDuplicate) {
           skippedDuplicates += 1;
-          return;
+          continue;
         }
-        seenKeys.add(key);
-        seenContents.add(cKey);
+        if (contentHash) {
+          seenHashes.add(contentHash);
+        } else {
+          seenLegacyKeys.add(fallbackKey);
+        }
         const safeId =
           incoming.id && !existingIds.has(incoming.id)
             ? incoming.id
@@ -621,8 +660,9 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
         added.push({
           ...incoming,
           id: safeId,
+          ...(contentHash ? { contentHash } : {}),
         });
-      });
+      }
 
       if (added.length > 0) {
         onAddScripts(added);

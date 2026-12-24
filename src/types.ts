@@ -69,6 +69,7 @@ export interface ScriptFile {
   sizeLabel: string;
   active: boolean;
   content: string;
+  contentHash?: string;
   uploadedAt: number;
 }
 
