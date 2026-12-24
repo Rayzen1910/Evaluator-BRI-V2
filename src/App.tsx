@@ -1820,16 +1820,6 @@ export default function App() {
                 </button>
               </>
             )}
-
-            <button
-              type="button"
-              onClick={handleNewEvaluation}
-              aria-label="Evaluasi Baru"
-              title="Evaluasi Baru"
-              className="btn-tactile md:hidden inline-flex items-center justify-center w-9 h-9 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-            >
-              <Plus className="w-4 h-4" aria-hidden="true" />
-            </button>
           </div>
         </header>
 
@@ -2439,44 +2429,6 @@ export default function App() {
                 onRetry={handleRetryApiFailure}
               />
             ) : null}
-
-            {/* Mobile (< md) compact Lengkap | Cepat pill toggle above composer */}
-            <div className="anim-fade-up flex md:hidden justify-center pb-0.5">
-              <div
-                role="group"
-                aria-label="Mode evaluasi"
-                className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-[var(--bg-surface-muted)] border border-[var(--border-subtle)]"
-              >
-                <button
-                  type="button"
-                  aria-pressed={!settings.fastModeAudioOnly}
-                  onClick={() =>
-                    setSettings((prev) => ({ ...prev, fastModeAudioOnly: false }))
-                  }
-                  className={`btn-tactile px-3.5 py-1 rounded-full text-[12px] leading-[16px] font-medium transition-colors whitespace-nowrap ${
-                    !settings.fastModeAudioOnly
-                      ? "bg-[var(--bg-surface)] text-primary shadow-sm"
-                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                  }`}
-                >
-                  Lengkap
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={settings.fastModeAudioOnly}
-                  onClick={() =>
-                    setSettings((prev) => ({ ...prev, fastModeAudioOnly: true }))
-                  }
-                  className={`btn-tactile px-3.5 py-1 rounded-full text-[12px] leading-[16px] font-medium transition-colors whitespace-nowrap ${
-                    settings.fastModeAudioOnly
-                      ? "bg-[var(--bg-surface)] text-primary shadow-sm"
-                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                  }`}
-                >
-                  Cepat
-                </button>
-              </div>
-            </div>
 
             <form
               onSubmit={(e) => void handleSubmit(e)}
