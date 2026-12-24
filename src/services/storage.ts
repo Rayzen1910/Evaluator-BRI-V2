@@ -6,6 +6,21 @@ const DB_VERSION = 1;
 
 const SESSIONS_KEY = "sessions";
 const SCRIPTS_KEY = "scripts";
+const FAILED_EVALUATIONS_KEY = "failed_evaluations";
+
+export interface StoredFailedEvaluation {
+  id: string;
+  rawInputText: string;
+  noteToSend: string;
+  fileName?: string;
+  duration?: string;
+  role: string;
+  activeScripts: { name: string; content: string }[];
+  errorMessage: string;
+  attempts: number;
+  failedAt: number;
+  skipAudioExtraction?: boolean;
+}
 
 // Newest first: current localStorage keys, then the legacy v3 keys.
 const LEGACY_SESSION_KEYS = [
@@ -242,4 +257,23 @@ export function loadStoredScripts(): Promise<ScriptFile[] | null> {
 
 export function saveStoredScripts(scripts: ScriptFile[]): Promise<void> {
   return saveStored(SCRIPTS_KEY, LEGACY_SCRIPT_KEYS, scripts);
+}
+
+export async function loadStoredFailedEvaluations(): Promise<
+  StoredFailedEvaluation[] | null
+> {
+  if (!idbAvailable()) return null;
+  const stored = await idbGet<StoredFailedEvaluation[]>(FAILED_EVALUATIONS_KEY);
+  return Array.isArray(stored) ? stored : null;
+}
+
+export async function saveStoredFailedEvaluations(
+  items: StoredFailedEvaluation[]
+): Promise<void> {
+  if (!idbAvailable()) return;
+  const now = Date.now();
+  const saved = await enqueueWrite(() => idbSet(FAILED_EVALUATIONS_KEY, items));
+  if (saved) {
+    writeMeta(FAILED_EVALUATIONS_KEY, { idbTs: now, lsTs: 0 });
+  }
 }

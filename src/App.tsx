@@ -57,10 +57,13 @@ import {
   normalizeApiKeys,
 } from "./services/geminiClient";
 import {
+  loadStoredFailedEvaluations,
   loadStoredScripts,
   loadStoredSessions,
+  saveStoredFailedEvaluations,
   saveStoredScripts,
   saveStoredSessions,
+  type StoredFailedEvaluation,
 } from "./services/storage";
 
 const MSG_NO_KEY =
@@ -490,18 +493,28 @@ export default function App() {
   };
   const roleDropdownRef = useRef<HTMLDivElement | null>(null);
 
-  // Load sessions/scripts from IndexedDB (migrating localStorage data once)
+  // Load sessions/scripts/failed queue from IndexedDB (migrating localStorage data once)
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      const [storedSessions, storedScripts] = await Promise.all([
+      const [storedSessions, storedScripts, storedFailed] = await Promise.all([
         loadStoredSessions(),
         loadStoredScripts(),
+        loadStoredFailedEvaluations(),
       ]);
       if (cancelled) return;
       const nextSessions = normalizeSessions(storedSessions ?? INITIAL_SESSIONS);
       setSessions(nextSessions);
       setScripts(storedScripts ?? INITIAL_SCRIPTS);
+      if (storedFailed && storedFailed.length > 0) {
+        setFailedEvaluations(
+          storedFailed.map((item) => ({
+            ...item,
+            role: item.role as RoleOption,
+            file: null,
+          }))
+        );
+      }
       setActiveSessionId(nextSessions[0]?.id ?? null);
       storageLoadedRef.current = true;
     })();
@@ -521,6 +534,14 @@ export default function App() {
     if (!storageLoadedRef.current) return;
     void saveStoredScripts(scripts).catch(() => {});
   }, [scripts]);
+
+  useEffect(() => {
+    if (!storageLoadedRef.current) return;
+    const serializable: StoredFailedEvaluation[] = failedEvaluations.map(
+      ({ file: _file, ...meta }) => meta
+    );
+    void saveStoredFailedEvaluations(serializable).catch(() => {});
+  }, [failedEvaluations]);
 
   useEffect(() => {
     try {
@@ -1348,7 +1369,22 @@ export default function App() {
     setAudioFallbackPrompt(null);
     setApiFailure(null);
 
-    const queue = [...failedEvaluations];
+    const allQueued = [...failedEvaluations];
+    const missingFileItems = allQueued.filter((item) => item.fileName && !item.file);
+    const queue = allQueued.filter((item) => !item.fileName || item.file);
+    if (missingFileItems.length > 0 && queue.length === 0) {
+      const first = missingFileItems[0];
+      if (first.rawInputText && !composerText.trim()) {
+        setComposerText(first.rawInputText);
+      }
+      setNoticeBanner(
+        missingFileItems.length === 1
+          ? `File "${first.fileName}" perlu dipilih ulang karena halaman sempat dimuat ulang. Silakan lampirkan kembali file tersebut untuk mengulang evaluasi.`
+          : `${missingFileItems.length} file perlu dipilih ulang karena halaman sempat dimuat ulang. Silakan lampirkan kembali file tersebut untuk mengulang evaluasi.`
+      );
+      return;
+    }
+
     const total = queue.length;
     const runId = ++activeRunIdRef.current;
     const isStale = () => runId !== activeRunIdRef.current;
