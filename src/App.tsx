@@ -1164,8 +1164,14 @@ export default function App() {
       };
       const localResult = generateLocalReply(trimmed, {
         activeScriptCount: activeScriptsCount,
+        activeScriptsCount,
         hasFailedQueue: failedEvaluations.length > 0,
         lastReplyKey: lastLocalReplyKeyRef.current,
+        hasApiKey: hasDirectKey,
+        sessionCount: sessions.length,
+        fastModeAudioOnly: Boolean(settings.fastModeAudioOnly),
+        unitName: settings.unitName || undefined,
+        slaLimit: settings.slaLimit || undefined,
       });
       lastLocalReplyKeyRef.current = localResult.key;
 
