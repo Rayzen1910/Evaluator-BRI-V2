@@ -230,7 +230,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             data-sidebar-menu="true"
             onClick={(e) => e.stopPropagation()}
             style={{ position: "fixed", left: menuPos.left, right: menuPos.right, top: menuPos.top }}
-            className="fixed z-50 min-w-[156px] max-w-[calc(100vw-24px)] rounded-[12px] bg-white border border-slate-200 shadow-[0_8px_24px_rgba(15,23,42,0.12)] py-1"
+            className="anim-menu-pop fixed z-50 min-w-[156px] max-w-[calc(100vw-24px)] rounded-[12px] bg-white border border-slate-200 shadow-[0_8px_24px_rgba(15,23,42,0.12)] py-1"
           >
             <button
               type="button"
@@ -319,7 +319,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             onNewEvaluation();
             onCloseMobile();
           }}
-          className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-[10px] bg-primary text-on-primary text-[14px] leading-[20px] font-medium transition-colors duration-150 hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary whitespace-nowrap"
+          className="btn-tactile w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-[10px] bg-primary text-on-primary text-[14px] leading-[20px] font-medium transition-colors duration-150 hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary whitespace-nowrap"
         >
           <Plus className="w-[18px] h-[18px]" strokeWidth={2} aria-hidden="true" />
           <span>Evaluasi Baru</span>
@@ -522,7 +522,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               onNewEvaluation();
               onCloseMobile();
             }}
-            className="inline-flex items-center justify-center gap-1.5 h-12 px-5 rounded-full bg-[var(--brand-primary)] text-[var(--color-on-primary)] text-[15px] leading-[20px] font-semibold shadow-sm shrink-0 transition-opacity hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary whitespace-nowrap"
+            className="btn-tactile inline-flex items-center justify-center gap-1.5 h-12 px-5 rounded-full bg-[var(--brand-primary)] text-[var(--color-on-primary)] text-[15px] leading-[20px] font-semibold shadow-sm shrink-0 transition-opacity hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary whitespace-nowrap"
           >
             <Plus className="w-5 h-5" strokeWidth={2.25} aria-hidden="true" />
             <span>Chat</span>
@@ -540,18 +540,27 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </div>
 
       {/* Mobile Drawer Overlay */}
-      {mobileOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden flex">
-          <div
-            className="fixed inset-0 bg-light-on-background/35 backdrop-blur-[2px]"
-            onClick={onCloseMobile}
-            aria-hidden="true"
-          />
-          <div className="relative z-10 h-[100dvh] w-[86vw] max-w-[340px] shadow-[0_20px_50px_rgba(15,23,42,0.18)]">
-            {mobileSidebarContent}
-          </div>
+      <div
+        className={`fixed inset-0 z-50 lg:hidden flex transition-[opacity,visibility] duration-200 ease-out ${
+          mobileOpen ? "opacity-100 visible pointer-events-auto" : "opacity-0 invisible pointer-events-none"
+        }`}
+        aria-hidden={!mobileOpen}
+      >
+        <div
+          className={`fixed inset-0 bg-light-on-background/35 backdrop-blur-[2px] transition-opacity duration-200 ease-out ${
+            mobileOpen ? "opacity-100" : "opacity-0"
+          }`}
+          onClick={onCloseMobile}
+          aria-hidden="true"
+        />
+        <div
+          className={`relative z-10 h-[100dvh] w-[86vw] max-w-[340px] shadow-[0_20px_50px_rgba(15,23,42,0.18)] transition-transform duration-200 ease-out will-change-transform ${
+            mobileOpen ? "translate-x-0" : "-translate-x-full"
+          }`}
+        >
+          {mobileSidebarContent}
         </div>
-      )}
+      </div>
     </>
   );
 };

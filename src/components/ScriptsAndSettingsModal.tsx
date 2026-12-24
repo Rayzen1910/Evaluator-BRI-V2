@@ -853,7 +853,7 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
         }
       }}
     >
-      <section className="inset-0 w-full h-[100dvh] max-h-[100dvh] bg-[var(--bg-surface,theme(colors.light-surface))] rounded-none shadow-[0_20px_50px_rgba(15,23,42,0.20)] overflow-hidden flex flex-col md:inset-auto md:max-w-4xl md:h-[600px] md:max-h-[90vh] md:border md:border-[var(--border-subtle,theme(colors.light-border))] md:rounded-[16px]">
+      <section className="anim-modal-in inset-0 w-full h-[100dvh] max-h-[100dvh] bg-[var(--bg-surface,theme(colors.light-surface))] rounded-none shadow-[0_20px_50px_rgba(15,23,42,0.20)] overflow-hidden flex flex-col md:inset-auto md:max-w-4xl md:h-[600px] md:max-h-[90vh] md:border md:border-[var(--border-subtle,theme(colors.light-border))] md:rounded-[16px]">
         <input
           ref={scriptPackInputRef}
           type="file"
@@ -971,6 +971,7 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
             ref={bodyRef}
             className="flex-1 min-w-0 overflow-y-auto px-4 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] bg-[var(--bg-surface,theme(colors.light-surface))] md:px-6 md:py-5"
           >
+            <div key={isMobileMenu ? "menu" : category} className="anim-fade-up">
             {!isMobileMenu && (
               <h2 className="font-title text-[16px] leading-[24px] font-semibold text-[var(--text-primary,theme(colors.light-on-surface))] mb-4 max-md:hidden">
                 {categoryTitle[category]}
@@ -1358,7 +1359,7 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                           type="button"
                           disabled={scripts.length === 0 || backupBusy}
                           onClick={handleExportScriptPack}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] bg-[var(--bg-surface,theme(colors.light-surface))] text-[var(--text-primary,theme(colors.light-on-surface))] border border-[var(--border-subtle,theme(colors.light-border))] text-[12px] leading-[16px] font-medium hover:bg-[var(--bg-surface-muted,theme(colors.light-surface-subtle))] transition-colors whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
+                          className="btn-tactile inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] bg-[var(--bg-surface,theme(colors.light-surface))] text-[var(--text-primary,theme(colors.light-on-surface))] border border-[var(--border-subtle,theme(colors.light-border))] text-[12px] leading-[16px] font-medium hover:bg-[var(--bg-surface-muted,theme(colors.light-surface-subtle))] transition-colors whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                           <Download className="w-3.5 h-3.5" aria-hidden="true" />
                           <span>Ekspor Paket</span>
@@ -1367,7 +1368,7 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                           type="button"
                           disabled={backupBusy}
                           onClick={() => scriptPackInputRef.current?.click()}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] bg-[var(--bg-surface,theme(colors.light-surface))] text-primary border border-primary/30 text-[12px] leading-[16px] font-medium hover:bg-primary-tint/50 transition-colors whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
+                          className="btn-tactile inline-flex items-center gap-1 px-2.5 py-1 rounded-[8px] bg-[var(--bg-surface,theme(colors.light-surface))] text-primary border border-primary/30 text-[12px] leading-[16px] font-medium hover:bg-primary-tint/50 transition-colors whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                           <Upload className="w-3.5 h-3.5" aria-hidden="true" />
                           <span>Impor Paket</span>
@@ -1558,7 +1559,7 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                       type="button"
                       disabled={testingKeys || totalSavedKeys === 0}
                       onClick={() => void handleTestAllKeys()}
-                      className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-[10px] bg-[var(--bg-surface,theme(colors.light-surface))] text-[var(--text-primary,theme(colors.light-on-surface))] border border-[var(--border-subtle,theme(colors.light-border))] text-[13px] font-medium hover:opacity-90 transition-colors shrink-0 whitespace-nowrap disabled:opacity-60 disabled:cursor-not-allowed max-sm:w-full max-sm:min-h-[44px]"
+                      className="btn-tactile inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-[10px] bg-[var(--bg-surface,theme(colors.light-surface))] text-[var(--text-primary,theme(colors.light-on-surface))] border border-[var(--border-subtle,theme(colors.light-border))] text-[13px] font-medium hover:opacity-90 transition-colors shrink-0 whitespace-nowrap disabled:opacity-60 disabled:cursor-not-allowed max-sm:w-full max-sm:min-h-[44px]"
                     >
                       <RefreshCw
                         className={`w-3.5 h-3.5 ${testingKeys ? "animate-spin" : ""}`}
@@ -1719,7 +1720,7 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                     <button
                       type="button"
                       onClick={() => handleAddGeminiKeys()}
-                      className="px-4 py-2 rounded-[10px] bg-primary text-on-primary text-[14px] leading-[20px] font-medium hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary shrink-0 max-sm:w-full max-sm:min-h-[44px]"
+                      className="btn-tactile px-4 py-2 rounded-[10px] bg-primary text-on-primary text-[14px] leading-[20px] font-medium hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary shrink-0 max-sm:w-full max-sm:min-h-[44px]"
                     >
                       Tambah
                     </button>
@@ -1857,7 +1858,7 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                     <button
                       type="button"
                       onClick={() => handleAddOpenRouterKeys()}
-                      className="px-4 py-2 rounded-[10px] bg-primary text-on-primary text-[14px] leading-[20px] font-medium hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary shrink-0 max-sm:w-full max-sm:min-h-[44px]"
+                      className="btn-tactile px-4 py-2 rounded-[10px] bg-primary text-on-primary text-[14px] leading-[20px] font-medium hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary shrink-0 max-sm:w-full max-sm:min-h-[44px]"
                     >
                       Tambah
                     </button>
@@ -1993,7 +1994,7 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                     <button
                       type="button"
                       onClick={() => handleAddFreeAiKeys()}
-                      className="px-4 py-2 rounded-[10px] bg-primary text-on-primary text-[14px] leading-[20px] font-medium hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary shrink-0 max-sm:w-full max-sm:min-h-[44px]"
+                      className="btn-tactile px-4 py-2 rounded-[10px] bg-primary text-on-primary text-[14px] leading-[20px] font-medium hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary shrink-0 max-sm:w-full max-sm:min-h-[44px]"
                     >
                       Tambah
                     </button>
@@ -2116,7 +2117,7 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                           Paket Skrip (Tanpa Kunci)
                         </span>
                         <span className="text-[12px] leading-[16px] text-[var(--text-secondary,theme(colors.light-on-surface-muted))]">
-                          Simpan atau bagikan daftar skrip saja sebagai file `.json` tanpa menyertakan kunci akses apa pun.
+                          Simpan atau bagikan daftar skrip saja sebagai file .json tanpa menyertakan kunci akses apa pun.
                         </span>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
@@ -2124,7 +2125,7 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                           type="button"
                           disabled={scripts.length === 0 || backupBusy}
                           onClick={handleExportScriptPack}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] bg-[var(--bg-surface,theme(colors.light-surface))] text-[var(--text-primary,theme(colors.light-on-surface))] border border-[var(--border-subtle,theme(colors.light-border))] text-[12.5px] leading-[18px] font-medium hover:bg-[var(--bg-surface-muted,theme(colors.light-surface-subtle))] transition-colors whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
+                          className="btn-tactile inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] bg-[var(--bg-surface,theme(colors.light-surface))] text-[var(--text-primary,theme(colors.light-on-surface))] border border-[var(--border-subtle,theme(colors.light-border))] text-[12.5px] leading-[18px] font-medium hover:bg-[var(--bg-surface-muted,theme(colors.light-surface-subtle))] transition-colors whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                           <Download className="w-3.5 h-3.5" aria-hidden="true" />
                           <span>Ekspor</span>
@@ -2133,7 +2134,7 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                           type="button"
                           disabled={backupBusy}
                           onClick={() => scriptPackInputRef.current?.click()}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] bg-primary text-on-primary text-[12.5px] leading-[18px] font-medium hover:opacity-95 transition-colors whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
+                          className="btn-tactile inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] bg-primary text-on-primary text-[12.5px] leading-[18px] font-medium hover:opacity-95 transition-colors whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                           <Upload className="w-3.5 h-3.5" aria-hidden="true" />
                           <span>Impor</span>
@@ -2160,7 +2161,7 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                           Cadangan &amp; Pulihkan Riwayat
                         </span>
                         <span className="text-[12px] leading-[16px] text-[var(--text-secondary,theme(colors.light-on-surface-muted))]">
-                          Simpan seluruh riwayat evaluasi ke file `.json` atau pulihkan kembali ke browser ini.
+                          Simpan seluruh riwayat evaluasi ke file .json atau pulihkan kembali ke browser ini.
                         </span>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
@@ -2168,7 +2169,7 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                           type="button"
                           disabled={backupBusy}
                           onClick={() => void handleExportHistoryBackup()}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] bg-[var(--bg-surface,theme(colors.light-surface))] text-[var(--text-primary,theme(colors.light-on-surface))] border border-[var(--border-subtle,theme(colors.light-border))] text-[12.5px] leading-[18px] font-medium hover:bg-[var(--bg-surface-muted,theme(colors.light-surface-subtle))] transition-colors whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
+                          className="btn-tactile inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] bg-[var(--bg-surface,theme(colors.light-surface))] text-[var(--text-primary,theme(colors.light-on-surface))] border border-[var(--border-subtle,theme(colors.light-border))] text-[12.5px] leading-[18px] font-medium hover:bg-[var(--bg-surface-muted,theme(colors.light-surface-subtle))] transition-colors whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                           <Download className="w-3.5 h-3.5" aria-hidden="true" />
                           <span>Cadangkan</span>
@@ -2177,7 +2178,7 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                           type="button"
                           disabled={backupBusy}
                           onClick={() => historyBackupInputRef.current?.click()}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] bg-primary text-on-primary text-[12.5px] leading-[18px] font-medium hover:opacity-95 transition-colors whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
+                          className="btn-tactile inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] bg-primary text-on-primary text-[12.5px] leading-[18px] font-medium hover:opacity-95 transition-colors whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                           <Upload className="w-3.5 h-3.5" aria-hidden="true" />
                           <span>Pulihkan</span>
@@ -2285,6 +2286,7 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
                 </div>
               </div>
             )}
+            </div>
           </div>
         </div>
 
@@ -2301,7 +2303,7 @@ export const ScriptsAndSettingsModal: React.FC<ScriptsAndSettingsModalProps> = (
               setPreviewScript(null);
               onClose();
             }}
-            className="inline-flex items-center justify-center px-6 py-2 rounded-[10px] bg-primary text-on-primary text-[14px] leading-[20px] font-medium transition-colors duration-150 hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary whitespace-nowrap shrink-0"
+            className="btn-tactile inline-flex items-center justify-center px-6 py-2 rounded-[10px] bg-primary text-on-primary text-[14px] leading-[20px] font-medium transition-colors duration-150 hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary whitespace-nowrap shrink-0"
           >
             Selesai
           </button>
