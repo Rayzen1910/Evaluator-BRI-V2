@@ -558,12 +558,9 @@ export default function App() {
   // Close role dropdown on outside click
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
-      if (
-        roleDropdownRef.current &&
-        !roleDropdownRef.current.contains(e.target as Node)
-      ) {
-        setRoleDropdownOpen(false);
-      }
+      const target = e.target as HTMLElement | null;
+      if (target?.closest?.("[data-role-dropdown]")) return;
+      setRoleDropdownOpen(false);
     };
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
@@ -1630,49 +1627,131 @@ export default function App() {
       {/* Center Main Chat Area */}
       <div className="flex-1 min-w-0 min-h-0 h-full flex flex-col overflow-hidden">
         {/* Slim Top Header (56px) */}
-        <header className="z-20 h-14 shrink-0 bg-[var(--bg-app)]/95 backdrop-blur-sm border-b border-[var(--border-subtle)] px-4 sm:px-6 flex items-center justify-between gap-4 transition-colors duration-200">
+        <header className="z-20 h-14 shrink-0 bg-[var(--bg-app)]/95 backdrop-blur-sm border-b border-[var(--border-subtle)] px-3 sm:px-6 flex items-center justify-between gap-3 transition-colors duration-200">
           <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Buka menu"
-              className="lg:hidden inline-flex items-center justify-center w-9 h-9 rounded-[10px] text-light-on-surface hover:bg-light-surface border border-light-border shrink-0"
+              className="btn-tactile lg:hidden inline-flex items-center justify-center w-9 h-9 rounded-[10px] text-light-on-surface hover:bg-light-surface border border-light-border shrink-0"
             >
               <Menu className="w-4 h-4" />
             </button>
-            <h1 className="font-title text-[16px] leading-[24px] font-semibold tracking-[-0.15px] text-light-on-surface truncate">
+
+            {/* Mobile (< md) Model Selector Dropdown in Top Header */}
+            <div data-role-dropdown="true" className="relative md:hidden">
+              <button
+                type="button"
+                aria-haspopup="listbox"
+                aria-expanded={roleDropdownOpen}
+                onClick={() => setRoleDropdownOpen((prev) => !prev)}
+                className="btn-tactile inline-flex items-center justify-center h-9 gap-1.5 px-3 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-[13px] leading-[18px] font-medium whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                <span
+                  className="w-1.5 h-1.5 rounded-full bg-whatsapp shrink-0"
+                  aria-hidden="true"
+                />
+                <span>Auto</span>
+                <ChevronDown className="w-3.5 h-3.5 text-[var(--text-secondary)]" aria-hidden="true" />
+              </button>
+
+              {roleDropdownOpen && (
+                <div
+                  role="listbox"
+                  aria-label="Pilih mode evaluasi"
+                  className="anim-menu-pop absolute top-full left-0 mt-1.5 w-64 max-w-[calc(100vw-2rem)] bg-light-surface border border-light-border rounded-[12px] shadow-[0_12px_32px_rgba(15,23,42,0.12)] py-1.5 z-40"
+                >
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected="true"
+                    onClick={() => setRoleDropdownOpen(false)}
+                    className="w-full px-3 py-2 text-left flex items-center justify-between gap-2 bg-primary-tint/50 hover:bg-primary-tint transition-colors"
+                  >
+                    <span className="inline-flex items-center gap-1.5 text-[13px] leading-[18px] font-semibold text-light-on-surface min-w-0">
+                      <span
+                        className="w-1.5 h-1.5 rounded-full bg-whatsapp shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span>Auto</span>
+                    </span>
+                    <Check
+                      className="w-4 h-4 text-whatsapp shrink-0"
+                      aria-hidden="true"
+                    />
+                  </button>
+
+                  <div className="my-1 border-t border-light-border" />
+
+                  {LOCKED_MODEL_OPTIONS.map((modelName) => (
+                    <button
+                      key={modelName}
+                      type="button"
+                      role="option"
+                      aria-selected="false"
+                      onClick={() => {
+                        setRoleDropdownOpen(false);
+                        setSelectedLockedModel(modelName);
+                        setPricingOpen(true);
+                      }}
+                      className="w-full px-3 py-2 text-left flex items-center justify-between gap-2 text-[13px] leading-[18px] text-light-on-surface-muted hover:bg-light-surface-subtle hover:text-light-on-surface transition-colors"
+                    >
+                      <span className="truncate">{modelName}</span>
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-light-surface-subtle border border-light-border text-[10px] leading-[14px] font-semibold text-light-on-surface-muted shrink-0">
+                        <Lock className="w-2.5 h-2.5" aria-hidden="true" />
+                        <span>Pro</span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <h1 className="hidden md:block font-title text-[16px] leading-[24px] font-semibold tracking-[-0.15px] text-light-on-surface truncate">
               {activeSession ? activeSession.headerTitle : "Evaluasi Baru"}
             </h1>
           </div>
 
-          {activeSession && (
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => setGeminiCheckOpen(true)}
-                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-[10px] bg-light-surface text-light-on-surface border border-light-border text-[12px] leading-[16px] font-medium transition-colors duration-150 hover:bg-light-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary whitespace-nowrap shrink-0"
-              >
-                <ExternalLink
-                  className="w-4 h-4 text-light-on-surface-muted"
-                  aria-hidden="true"
-                />
-                <span className="hidden sm:inline">Cek di Gemini</span>
-              </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {activeSession && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setGeminiCheckOpen(true)}
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-[10px] bg-light-surface text-light-on-surface border border-light-border text-[12px] leading-[16px] font-medium transition-colors duration-150 hover:bg-light-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary whitespace-nowrap shrink-0"
+                >
+                  <ExternalLink
+                    className="w-4 h-4 text-light-on-surface-muted"
+                    aria-hidden="true"
+                  />
+                  <span className="hidden sm:inline">Cek di Gemini</span>
+                </button>
 
-              <button
-                type="button"
-                onClick={() => void handleCopyWa("header")}
-                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-[10px] bg-whatsapp text-on-whatsapp text-[12px] leading-[16px] font-medium transition-colors duration-150 hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-whatsapp whitespace-nowrap shrink-0"
-              >
-                {headerWaCopied ? (
-                  <Check className="w-4 h-4" aria-hidden="true" />
-                ) : (
-                  <Copy className="w-4 h-4" aria-hidden="true" />
-                )}
-                <span>{headerWaCopied ? "Tersalin!" : "Salin WA"}</span>
-              </button>
-            </div>
-          )}
+                <button
+                  type="button"
+                  onClick={() => void handleCopyWa("header")}
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-[10px] bg-whatsapp text-on-whatsapp text-[12px] leading-[16px] font-medium transition-colors duration-150 hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-whatsapp whitespace-nowrap shrink-0"
+                >
+                  {headerWaCopied ? (
+                    <Check className="w-4 h-4" aria-hidden="true" />
+                  ) : (
+                    <Copy className="w-4 h-4" aria-hidden="true" />
+                  )}
+                  <span>{headerWaCopied ? "Tersalin!" : "Salin WA"}</span>
+                </button>
+              </>
+            )}
+
+            <button
+              type="button"
+              onClick={handleNewEvaluation}
+              aria-label="Evaluasi Baru"
+              title="Evaluasi Baru"
+              className="btn-tactile md:hidden inline-flex items-center justify-center w-9 h-9 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            >
+              <Plus className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
         </header>
 
         {/* Conversation Thread / Empty State */}
@@ -1787,8 +1866,91 @@ export default function App() {
           )}
 
           {!activeSession && !pendingTurn && localMessages.length === 0 ? (
-            <div className="flex flex-col justify-center gap-4">
-              <div className="anim-fade-up flex flex-col gap-1 max-w-xl">
+            <>
+              {/* Mobile (< md) Minimal Empty State */}
+              <div className="flex md:hidden flex-col items-center justify-center gap-7 px-1 py-4">
+                <div className="anim-fade-up flex flex-col items-center gap-3 text-center">
+                  <span className="w-11 h-11 rounded-2xl bg-primary-tint text-primary inline-flex items-center justify-center">
+                    <AudioLines className="w-5 h-5" aria-hidden="true" />
+                  </span>
+                  <h2 className="font-title text-[22px] leading-[30px] font-semibold tracking-[-0.3px] text-[var(--text-primary)]">
+                    Siap menilai video roleplay?
+                  </h2>
+                </div>
+
+                <div className="w-full max-w-xs flex flex-col gap-1">
+                  <button
+                    type="button"
+                    onClick={() => mediaInputRef.current?.click()}
+                    style={{ animationDelay: "60ms" }}
+                    className="anim-fade-up btn-tactile w-full flex items-center gap-3 px-3 py-3 rounded-[14px] text-left text-[15px] leading-[20px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)]/70 active:bg-[var(--bg-surface-muted)] transition-colors"
+                  >
+                    <span className="w-9 h-9 rounded-full bg-[var(--bg-surface)] text-primary inline-flex items-center justify-center shrink-0">
+                      <Video className="w-[18px] h-[18px]" aria-hidden="true" />
+                    </span>
+                    <span className="truncate">Unggah video roleplay</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setModalTab("skrip");
+                      setModalOpen(true);
+                    }}
+                    style={{ animationDelay: "120ms" }}
+                    className="anim-fade-up btn-tactile w-full flex items-center justify-between gap-3 px-3 py-3 rounded-[14px] text-left text-[15px] leading-[20px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)]/70 active:bg-[var(--bg-surface-muted)] transition-colors"
+                  >
+                    <span className="flex items-center gap-3 min-w-0">
+                      <span className="w-9 h-9 rounded-full bg-[var(--bg-surface)] text-primary inline-flex items-center justify-center shrink-0">
+                        <FileText className="w-[18px] h-[18px]" aria-hidden="true" />
+                      </span>
+                      <span className="truncate">Atur skrip aktif</span>
+                    </span>
+                    <span className="text-[12px] font-medium text-[var(--text-secondary)] tabular-nums shrink-0">
+                      {activeScriptsCount} aktif
+                    </span>
+                  </button>
+
+                  {failedEvaluations.length > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => void handleRetryFailedEvaluations()}
+                      style={{ animationDelay: "180ms" }}
+                      className="anim-fade-up btn-tactile w-full flex items-center justify-between gap-3 px-3 py-3 rounded-[14px] text-left text-[15px] leading-[20px] font-medium text-warning hover:bg-warning-tint/60 active:bg-warning-tint transition-colors"
+                    >
+                      <span className="flex items-center gap-3 min-w-0">
+                        <span className="w-9 h-9 rounded-full bg-warning-tint text-warning inline-flex items-center justify-center shrink-0">
+                          <RotateCcw className="w-[18px] h-[18px]" aria-hidden="true" />
+                        </span>
+                        <span className="truncate">Ulangi yang gagal</span>
+                      </span>
+                      <span className="text-[12px] font-semibold tabular-nums shrink-0">
+                        {failedEvaluations.length}
+                      </span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setNoticeBanner(
+                          "Unggah video/audio roleplay atau tempel transkrip, lalu pilih Cepat (hanya suara) untuk hasil lebih cepat."
+                        )
+                      }
+                      style={{ animationDelay: "180ms" }}
+                      className="anim-fade-up btn-tactile w-full flex items-center gap-3 px-3 py-3 rounded-[14px] text-left text-[15px] leading-[20px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)]/70 active:bg-[var(--bg-surface-muted)] transition-colors"
+                    >
+                      <span className="w-9 h-9 rounded-full bg-[var(--bg-surface)] text-primary inline-flex items-center justify-center shrink-0">
+                        <ExternalLink className="w-[18px] h-[18px]" aria-hidden="true" />
+                      </span>
+                      <span className="truncate">Panduan singkat evaluasi</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Desktop (>= md) Empty State */}
+              <div className="hidden md:flex flex-col justify-center gap-4">
+                <div className="anim-fade-up flex flex-col gap-1 max-w-xl">
                 <h2 className="font-title text-[20px] leading-[28px] font-semibold tracking-[-0.2px] text-light-on-surface">
                   Mulai Evaluasi Roleplay Baru
                 </h2>
@@ -1877,6 +2039,7 @@ export default function App() {
                 </button>
               </div>
             </div>
+            </>
           ) : (
             activeSession && (
               <>
@@ -2107,7 +2270,16 @@ export default function App() {
         </main>
 
         {/* Bottom Composer */}
-        <footer className="z-20 shrink-0 bg-[var(--bg-app)]/95 backdrop-blur-sm pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] px-4 sm:px-6 transition-colors duration-200">
+        <footer className="relative z-20 shrink-0 bg-[var(--bg-app)]/95 backdrop-blur-sm pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] px-4 sm:px-6 transition-colors duration-200">
+          {/* Subtle bottom gradient glow behind mobile composer (light & dark themes) */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none md:hidden absolute inset-x-0 -top-12 bottom-0 -z-10"
+            style={{
+              background:
+                "radial-gradient(ellipse 85% 75% at 50% 100%, color-mix(in srgb, var(--brand-primary) 16%, transparent), transparent 72%)",
+            }}
+          />
           <div className="w-full max-w-[820px] mx-auto flex flex-col gap-1.5">
             {attachedFile && (
               <div className="flex items-center gap-2 pl-2">
@@ -2189,9 +2361,47 @@ export default function App() {
               />
             ) : null}
 
+            {/* Mobile (< md) compact Lengkap | Cepat pill toggle above composer */}
+            <div className="anim-fade-up flex md:hidden justify-center pb-0.5">
+              <div
+                role="group"
+                aria-label="Mode evaluasi"
+                className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-[var(--bg-surface-muted)] border border-[var(--border-subtle)]"
+              >
+                <button
+                  type="button"
+                  aria-pressed={!settings.fastModeAudioOnly}
+                  onClick={() =>
+                    setSettings((prev) => ({ ...prev, fastModeAudioOnly: false }))
+                  }
+                  className={`btn-tactile px-3.5 py-1 rounded-full text-[12px] leading-[16px] font-medium transition-colors whitespace-nowrap ${
+                    !settings.fastModeAudioOnly
+                      ? "bg-[var(--bg-surface)] text-primary shadow-sm"
+                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  Lengkap
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={settings.fastModeAudioOnly}
+                  onClick={() =>
+                    setSettings((prev) => ({ ...prev, fastModeAudioOnly: true }))
+                  }
+                  className={`btn-tactile px-3.5 py-1 rounded-full text-[12px] leading-[16px] font-medium transition-colors whitespace-nowrap ${
+                    settings.fastModeAudioOnly
+                      ? "bg-[var(--bg-surface)] text-primary shadow-sm"
+                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  Cepat
+                </button>
+              </div>
+            </div>
+
             <form
               onSubmit={(e) => void handleSubmit(e)}
-              className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-[24px] px-2.5 sm:px-3 py-2 shadow-[0_4px_16px_rgba(15,23,42,0.06)] flex items-center gap-1.5 sm:gap-2 transition-colors duration-200"
+              className="anim-fade-up bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-full md:rounded-[24px] px-2 sm:px-3 py-1.5 md:py-2 shadow-[0_6px_22px_rgba(15,23,42,0.08)] md:shadow-[0_4px_16px_rgba(15,23,42,0.06)] flex items-center gap-1.5 sm:gap-2 transition-colors duration-200"
             >
               {/* Hidden Media Input */}
               <input
@@ -2214,7 +2424,7 @@ export default function App() {
                 aria-label="Lampirkan Video atau Audio"
                 title="Lampirkan Video atau Audio"
                 onClick={() => mediaInputRef.current?.click()}
-                className="inline-flex items-center justify-center w-10 h-10 -ml-1 rounded-full text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)] hover:text-[var(--text-primary)] transition-colors duration-150 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                className="btn-tactile inline-flex items-center justify-center w-10 h-10 md:-ml-1 rounded-full text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)] hover:text-[var(--text-primary)] transition-colors duration-150 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
               >
                 <Plus className="w-5 h-5" aria-hidden="true" />
               </button>
@@ -2253,16 +2463,16 @@ export default function App() {
                 }}
                 placeholder={
                   activeSession && !attachedFile
-                    ? "Tulis catatan atau tanya tentang hasil evaluasi..."
-                    : "Tulis catatan evaluasi atau tempel transkrip roleplay..."
+                    ? "Tulis catatan atau tanya..."
+                    : "Catatan atau tempel transkrip..."
                 }
                 className="flex-1 min-w-0 bg-transparent border-0 focus:outline-none focus:ring-0 px-1 py-1 text-[14px] leading-[22px] text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] resize-none max-h-32 overflow-y-auto"
               />
 
               {/* Right Inline Controls */}
               <div className="flex items-center gap-1 shrink-0">
-                {/* Auto Model Selector Dropdown */}
-                <div ref={roleDropdownRef} className="relative">
+                {/* Auto Model Selector Dropdown (desktop >= md; mobile lives in top header) */}
+                <div ref={roleDropdownRef} data-role-dropdown="true" className="relative hidden md:block">
                   <button
                     type="button"
                     aria-haspopup="listbox"
@@ -2330,7 +2540,7 @@ export default function App() {
                   )}
                 </div>
 
-                {/* Hanya Suara Toggle */}
+                {/* Hanya Suara Toggle (desktop >= md; mobile uses Lengkap | Cepat pill above composer) */}
                 <button
                   type="button"
                   aria-pressed={settings.fastModeAudioOnly}
@@ -2342,7 +2552,7 @@ export default function App() {
                       fastModeAudioOnly: !prev.fastModeAudioOnly,
                     }))
                   }
-                  className={`inline-flex items-center justify-center min-h-[40px] min-w-[40px] gap-1.5 px-2.5 py-1.5 rounded-full text-[12px] leading-[16px] font-medium transition-colors duration-150 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                  className={`hidden md:inline-flex items-center justify-center min-h-[40px] min-w-[40px] gap-1.5 px-2.5 py-1.5 rounded-full text-[12px] leading-[16px] font-medium transition-colors duration-150 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                     settings.fastModeAudioOnly
                       ? "bg-primary-tint text-on-primary-tint"
                       : "text-light-on-surface-muted hover:bg-light-surface-subtle hover:text-light-on-surface"
@@ -2376,7 +2586,7 @@ export default function App() {
               </div>
             </form>
 
-            <p className="text-center text-[12px] leading-[16px] font-medium text-light-on-surface-muted">
+            <p className="text-center text-[11px] md:text-[12px] leading-[16px] font-medium text-light-on-surface-muted">
               AI dapat melakukan kesalahan, harap periksa kembali hasilnya. Biarkan tab ini tetap terbuka saat video sedang dinilai.
             </p>
           </div>
