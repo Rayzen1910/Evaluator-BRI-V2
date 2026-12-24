@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
+  ChevronDown,
+  ChevronUp,
   FileText,
   Loader2,
   MoreVertical,
@@ -42,6 +44,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [menuPos, setMenuPos] = useState<{ top: number; left?: number; right?: number } | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState("");
+  const [showAllDone, setShowAllDone] = useState(false);
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
   const editInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -333,16 +336,54 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
         )}
 
-        {doneSessions.length > 0 && (
-          <div>
-            <p className={headingClass}>
-              <span>Selesai</span>
-            </p>
-            <ul className={listClass}>
-              {doneSessions.map((session) => renderSessionRow(session, variant))}
-            </ul>
-          </div>
-        )}
+        {doneSessions.length > 0 && (() => {
+          const DONE_PREVIEW_COUNT = 5;
+          const hasOverflow = doneSessions.length > DONE_PREVIEW_COUNT;
+          const hiddenCount = Math.max(0, doneSessions.length - DONE_PREVIEW_COUNT);
+          const activeInHiddenTail =
+            hasOverflow &&
+            activeSessionId !== null &&
+            doneSessions.slice(DONE_PREVIEW_COUNT).some((s) => s.id === activeSessionId);
+          const isExpanded = showAllDone || activeInHiddenTail;
+          const visibleDone =
+            hasOverflow && !isExpanded
+              ? doneSessions.slice(0, DONE_PREVIEW_COUNT)
+              : doneSessions;
+
+          return (
+            <div>
+              <p className={headingClass}>
+                <span>Selesai</span>
+              </p>
+              <ul className={listClass}>
+                {visibleDone.map((session) => renderSessionRow(session, variant))}
+              </ul>
+              {hasOverflow && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllDone((prev) => !prev)}
+                  className={`mt-1 w-full flex items-center gap-1.5 text-left text-[12px] leading-[16px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                    isMobile
+                      ? "px-3 py-2 rounded-[10px] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)] hover:text-[var(--text-primary)]"
+                      : "px-2.5 py-1.5 rounded-[10px] text-light-on-surface-muted hover:bg-light-surface-subtle hover:text-light-on-surface"
+                  }`}
+                >
+                  {isExpanded ? (
+                    <>
+                      <ChevronUp className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span>Tampilkan lebih sedikit</span>
+                    </>
+                  ) : (
+                    <>
+                      <ChevronDown className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span>Lihat {hiddenCount} riwayat sebelumnya</span>
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
+          );
+        })()}
       </>
     );
   };
