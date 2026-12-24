@@ -13,6 +13,8 @@ export type LocalChatCategory =
   | "refusal"
   | "annoyance"
   | "tired"
+  | "where_going"
+  | "bot_banter"
   | "offtopic"
   | "fallback";
 
@@ -26,6 +28,13 @@ type ReplyTemplate = string | ((ctx: LocalChatContext) => string);
 
 const MAX_RECENT_KEYS = 5;
 const recentReplyKeys: string[] = [];
+
+// 1-step context memory for natural follow-up questions ("ko bisa", "kenapa", "masa")
+let lastCategory: LocalChatCategory | null = null;
+let lastMathExpr: string | null = null;
+let lastMathResult: string | null = null;
+let lastMathSpoken: string | null = null;
+let lastMathDivideByZero = false;
 
 function recordRecentKey(key: string): void {
   const existingIdx = recentReplyKeys.indexOf(key);
@@ -60,6 +69,7 @@ const BINARY_MATH_RE =
 
 interface MathMatchResult {
   expression: string;
+  spoken: string;
   value: number | null;
   divideByZero: boolean;
 }
@@ -74,19 +84,44 @@ function solveSimpleMath(rawText: string): MathMatchResult | null {
   if (!Number.isFinite(left) || !Number.isFinite(right)) return null;
 
   if (rawOp === "+") {
-    return { expression: `${match[1]} + ${match[3]}`, value: left + right, divideByZero: false };
+    return {
+      expression: `${match[1]} + ${match[3]}`,
+      spoken: `${match[1]} ditambah ${match[3]}`,
+      value: left + right,
+      divideByZero: false,
+    };
   }
   if (rawOp === "-") {
-    return { expression: `${match[1]} - ${match[3]}`, value: left - right, divideByZero: false };
+    return {
+      expression: `${match[1]} - ${match[3]}`,
+      spoken: `${match[1]} dikurang ${match[3]}`,
+      value: left - right,
+      divideByZero: false,
+    };
   }
   if (rawOp === "*" || rawOp === "x" || rawOp === "×") {
-    return { expression: `${match[1]} × ${match[3]}`, value: left * right, divideByZero: false };
+    return {
+      expression: `${match[1]} × ${match[3]}`,
+      spoken: `${match[1]} dikali ${match[3]}`,
+      value: left * right,
+      divideByZero: false,
+    };
   }
   if (rawOp === "/" || rawOp === "÷") {
     if (right === 0) {
-      return { expression: `${match[1]} ÷ ${match[3]}`, value: null, divideByZero: true };
+      return {
+        expression: `${match[1]} ÷ ${match[3]}`,
+        spoken: `${match[1]} dibagi ${match[3]}`,
+        value: null,
+        divideByZero: true,
+      };
     }
-    return { expression: `${match[1]} ÷ ${match[3]}`, value: left / right, divideByZero: false };
+    return {
+      expression: `${match[1]} ÷ ${match[3]}`,
+      spoken: `${match[1]} dibagi ${match[3]}`,
+      value: left / right,
+      divideByZero: false,
+    };
   }
   return null;
 }
@@ -136,7 +171,7 @@ function failedQueueNote(hasFailedQueue?: boolean): string {
 }
 
 const GREETING_RE =
-  /^(?:hai+|halo+|helo+|hi+|hey+|p+|ping|bro|bang|bg|sis|min|gan|om|selamat\s+(?:pagi|siang|sore|malam)|pagi+|siang+|sore+|malam+|assalamu['’]?alaikum|salam|shalom|om\s+swastiastu)(?:\s+(?:bro|bang|bg|sis|min|gan|om|semuanya|kak|pak|bu|mas|mba|mbak|rek|guys|bot|ai))?[!.,?]*$/i;
+  /^(?:hai+|halo+|helo+|hi+|hey+|p+|ping|bro|bang|bg|sis|min|gan|om|mas|mba|mbak|kak|bund|bunda|bu|pak|bos|selamat\s+(?:pagi|siang|sore|malam)|pagi+|siang+|sore+|malam+|assalamu['’]?alaikum|salam|shalom|om\s+swastiastu)(?:\s+(?:bro|bang|bg|sis|min|gan|om|semuanya|kak|pak|bu|bund|bunda|mas|mba|mbak|rek|guys|bot|ai))?[!.,?]*$/i;
 
 const GREETING_CONTAINS_RE =
   /\b(?:hai+|halo+|helo+|assalamu['’]?alaikum|selamat\s+(?:pagi|siang|sore|malam))\b/i;
@@ -149,6 +184,15 @@ const REFUSAL_RE =
 
 const TIRED_RE =
   /\b(?:capek|cape|capekk+|lelah|penat|bosen|bosan|gabut|ngantuk|mengantuk|pusing|mumet|burnout|letih|tepar|leyeh)\b/i;
+
+const WHERE_GOING_RE =
+  /\b(?:mau\s+kmn|mau\s+kemana|mo\s+kmn|mo\s+kemana|pergi|kemana|kmn)\b/i;
+
+const BOT_BANTER_RE =
+  /\b(?:ai\s+ga\s+jelas|ai\s+gak\s+jelas|gak\s+jelas|ga\s+jelas|gk\s+jelas|bot\s+aneh|ai\s+aneh|error\s+ya|ngaco|halu)\b/i;
+
+const FOLLOWUP_RE =
+  /^(?:ko\s+bisa|kok\s+bisa|kenapa|knp|kok\s+gitu|masa|masa\s+sih|serius|beneran|yg\s+bener|yang\s+bener)[!?.,\s]*$/i;
 
 const THANKS_RE =
   /\b(?:makasih|terima\s*kasih|trims|thanks|thx|mantap|mantul|keren|bagus\s+banget|jos|terbaik|sip|siap|oke+|ok|okay|okey|noted|baik|good\s+job)\b/i;
@@ -241,6 +285,20 @@ const REPLY_BANK: Record<Exclude<LocalChatCategory, "math">, ReplyTemplate[]> = 
     () => "Semangat ya, sebentar lagi juga kelar. Kalau capek, jeda dulu 5 menit.",
     () => "Duh kebayang rasanya. Santai dulu aja, biar pikiran agak seger lagi.",
   ],
+  where_going: [
+    () => "Aku nggak ke mana-mana kok, stay terus di layar ini.",
+    () => "Di sini aja nih, nggak punya kaki buat jalan-jalan.",
+    () => "Mau jalan ke mana ya, paling banter cuma pindah tab.",
+    () => "Nggak pergi kok, masih standby di sini. Kamu sendiri mau ke mana?",
+    () => "Stay aja di tempat. Kalau kamu mau pergi, hati-hati di jalan ya!",
+  ],
+  bot_banter: [
+    () => "Haha maaf deh kalau jawabannya agak ngelantur. Mode santai ini emang sederhana.",
+    () => "Wkwk bukan error kok, emang obrolan santai ini dijawab langsung tanpa mikir panjang.",
+    () => "Hehe iya ya, kadang responku suka random. Coba tanya lagi lebih jelas deh.",
+    () => "Waduh ketahuan agak aneh ya jawabanku. Santai, masih aman terkendali kok.",
+    () => "Haha ampun, lagi nggak konek aja tadi. Ada yang bisa aku bantu?",
+  ],
   offtopic: [
     () => "Wkwk menarik juga tuh, tapi aku nggak terlalu jago bahas itu.",
     () => "Wah topiknya di luar jangkauanku nih, maaf ya.",
@@ -280,10 +338,47 @@ function buildMathReply(result: MathMatchResult): string[] {
   ];
 }
 
+function buildFollowupPool(): ReplyTemplate[] {
+  if (lastCategory === "math" && lastMathSpoken) {
+    if (lastMathDivideByZero) {
+      return [
+        `Ya karena dalam matematika, ${lastMathSpoken} nggak punya hasil yang pasti.`,
+        `Soalnya nggak ada angka yang bisa dikali 0 buat jadi hasil ${lastMathSpoken}.`,
+      ];
+    }
+    if (lastMathResult !== null) {
+      return [
+        `Ya kan ${lastMathSpoken} tetap ${lastMathResult} dong!`,
+        `Simpel kok, dari hitungan ${lastMathSpoken} memang ketemunya ${lastMathResult}.`,
+        `Beneran, ${lastMathExpr ?? lastMathSpoken} hasilnya ya ${lastMathResult}.`,
+      ];
+    }
+  }
+  if (lastCategory === "where_going") {
+    return [
+      "Ya gimana lagi, tugasku emang cuma standby di sini aja.",
+      "Serius, nggak punya jadwal jalan-jalan kok.",
+    ];
+  }
+  if (lastCategory === "bot_banter") {
+    return [
+      "Hehe ya namanya juga balasan cepat, kadang suka terlalu simpel.",
+      "Beneran aman kok, bukan bug yang aneh-aneh.",
+    ];
+  }
+  return [
+    "Hehe ya begitu adanya, menurutku sih masuk akal.",
+    "Serius kok, nggak ada maksud aneh-aneh.",
+    "Ya gitu deh, kalau ada yang kurang jelas bilang aja.",
+  ];
+}
+
 function detectCategory(rawText: string): Exclude<LocalChatCategory, "math"> {
   const normalized = rawText.trim().replace(/\s+/g, " ");
   if (!normalized) return "fallback";
   if (ANNOYANCE_RE.test(normalized)) return "annoyance";
+  if (BOT_BANTER_RE.test(normalized)) return "bot_banter";
+  if (WHERE_GOING_RE.test(normalized)) return "where_going";
   if (REFUSAL_RE.test(normalized)) return "refusal";
   if (TIRED_RE.test(normalized)) return "tired";
   if (GREETING_RE.test(normalized)) return "greeting";
@@ -330,11 +425,29 @@ export function generateLocalReply(
   text: string,
   ctx: LocalChatContext
 ): LocalChatReply {
-  const mathResult = solveSimpleMath(text);
+  const normalized = text.trim().replace(/\s+/g, " ");
+
+  const mathResult = solveSimpleMath(normalized);
   if (mathResult) {
+    lastCategory = "math";
+    lastMathExpr = mathResult.expression;
+    lastMathSpoken = mathResult.spoken;
+    lastMathDivideByZero = mathResult.divideByZero;
+    lastMathResult = mathResult.divideByZero ? null : formatNumber(mathResult.value ?? 0);
     return pickFromPool("math", buildMathReply(mathResult), ctx);
   }
 
-  const category = detectCategory(text);
+  if (lastCategory && FOLLOWUP_RE.test(normalized)) {
+    const replyCategory = lastCategory;
+    const pool = buildFollowupPool();
+    return pickFromPool(replyCategory, pool, ctx);
+  }
+
+  const category = detectCategory(normalized);
+  lastCategory = category;
+  lastMathExpr = null;
+  lastMathResult = null;
+  lastMathSpoken = null;
+  lastMathDivideByZero = false;
   return pickFromPool(category, REPLY_BANK[category], ctx);
 }
