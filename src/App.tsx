@@ -38,6 +38,7 @@ import {
   formatWhatsAppSummary,
   getGroupForTimestamp,
 } from "./utils/formatters";
+import { generateLocalReply, isLikelyTranscript } from "./utils/localChatEngine";
 import {
   ApiFailureBanner,
   type ApiFailureKind,
@@ -476,6 +477,10 @@ export default function App() {
     const draft = lastDraftRef.current;
     lastDraftRef.current = null;
     activeRunIdRef.current += 1;
+    if (localReplyTimerRef.current !== null) {
+      window.clearTimeout(localReplyTimerRef.current);
+      localReplyTimerRef.current = null;
+    }
     abortRef.current?.abort();
     abortRef.current = null;
     setPendingTurn(null);
@@ -492,6 +497,8 @@ export default function App() {
     setNoticeBanner("Proses dihentikan.");
   };
   const roleDropdownRef = useRef<HTMLDivElement | null>(null);
+  const localReplyTimerRef = useRef<number | null>(null);
+  const lastLocalReplyKeyRef = useRef<string | undefined>(undefined);
 
   // Load sessions/scripts/failed queue from IndexedDB (migrating localStorage data once)
   useEffect(() => {
@@ -880,6 +887,11 @@ export default function App() {
   const handleNewEvaluation = () => {
     lastDraftRef.current = null;
     activeRunIdRef.current += 1;
+    if (localReplyTimerRef.current !== null) {
+      window.clearTimeout(localReplyTimerRef.current);
+      localReplyTimerRef.current = null;
+    }
+    lastLocalReplyKeyRef.current = undefined;
     abortRef.current?.abort();
     abortRef.current = null;
     attachTokenRef.current += 1;
@@ -1108,15 +1120,49 @@ export default function App() {
       return;
     }
 
-    // No-video guard for new evaluation: block empty or short/random text
-    if (!attachedFile) {
-      const wordCount = trimmed.split(/\s+/).filter(Boolean).length;
-      if (trimmed.length < 20 || wordCount < 4) {
-        setNoticeBanner(
-          "Video atau audio roleplay belum dilampirkan. Silakan unggah rekaman dulu sebelum memulai evaluasi."
-        );
-        return;
+    // No-video local Pre-AI reply engine for casual/short/off-topic messages (zero API waste)
+    if (!attachedFile && !isLikelyTranscript(trimmed)) {
+      const now = Date.now();
+      const userMsg: FollowUpMessage = {
+        id: `local-u-${now}`,
+        sender: "user",
+        text: trimmed,
+        createdAt: now,
+      };
+      const localResult = generateLocalReply(trimmed, {
+        activeScriptCount: activeScriptsCount,
+        hasFailedQueue: failedEvaluations.length > 0,
+        lastReplyKey: lastLocalReplyKeyRef.current,
+      });
+      lastLocalReplyKeyRef.current = localResult.key;
+
+      const runId = ++activeRunIdRef.current;
+      if (localReplyTimerRef.current !== null) {
+        window.clearTimeout(localReplyTimerRef.current);
       }
+
+      setLocalMessages((prev) => [...prev, userMsg]);
+      setComposerText("");
+      setSubmitting(true);
+      setSubmitLabel("Menulis balasan...");
+      scrollThreadToBottom("smooth");
+
+      const typingDelayMs = 350 + Math.floor(Math.random() * 300);
+      localReplyTimerRef.current = window.setTimeout(() => {
+        localReplyTimerRef.current = null;
+        if (runId !== activeRunIdRef.current) return;
+        const replyNow = Date.now();
+        const assistantMsg: FollowUpMessage = {
+          id: `local-a-${replyNow}`,
+          sender: "assistant",
+          text: localResult.reply,
+          createdAt: replyNow,
+        };
+        setLocalMessages((prev) => [...prev, assistantMsg]);
+        setSubmitting(false);
+        scrollThreadToBottom("smooth");
+      }, typingDelayMs);
+      return;
     }
 
     // Otherwise -> run a NEW roleplay evaluation
