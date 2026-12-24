@@ -1778,7 +1778,7 @@ export default function App() {
                       skipAudioExtraction: true,
                     });
                   }}
-                  className="px-3 py-1.5 rounded-[10px] bg-primary text-on-primary text-[12px] font-medium hover:opacity-95 whitespace-nowrap"
+                  className="btn-tactile px-3 py-1.5 rounded-[10px] bg-primary text-on-primary text-[12px] font-medium hover:opacity-95 whitespace-nowrap"
                 >
                   Kirim Video Utuh
                 </button>
@@ -1788,7 +1788,7 @@ export default function App() {
 
           {!activeSession && !pendingTurn && localMessages.length === 0 ? (
             <div className="flex flex-col justify-center gap-4">
-              <div className="flex flex-col gap-1 max-w-xl">
+              <div className="anim-fade-up flex flex-col gap-1 max-w-xl">
                 <h2 className="font-title text-[20px] leading-[28px] font-semibold tracking-[-0.2px] text-light-on-surface">
                   Mulai Evaluasi Roleplay Baru
                 </h2>
@@ -1812,7 +1812,7 @@ export default function App() {
                   const f = e.dataTransfer.files?.[0];
                   if (f) void handleAttachFile(f);
                 }}
-                className={`w-full min-h-[140px] rounded-[12px] border-[1.5px] border-dashed px-5 py-6 flex flex-col items-center justify-center gap-2.5 text-center transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                style={{ animationDelay: "60ms" }} className={`anim-fade-up w-full min-h-[140px] rounded-[12px] border-[1.5px] border-dashed px-5 py-6 flex flex-col items-center justify-center gap-2.5 text-center transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                   draggingMedia
                     ? "bg-primary-tint border-primary"
                     : "bg-light-surface border-light-border-strong hover:bg-primary-tint hover:border-primary"
@@ -1843,7 +1843,7 @@ export default function App() {
               </button>
 
               {/* Quiet Context Strip */}
-              <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 rounded-[12px] bg-light-surface border border-light-border text-[13px]">
+              <div style={{ animationDelay: "120ms" }} className="anim-fade-up flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 rounded-[12px] bg-light-surface border border-light-border text-[13px]">
                 <div className="flex items-center gap-2 text-light-on-surface-muted">
                   <FileText className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
                   <span>
@@ -1881,7 +1881,7 @@ export default function App() {
             activeSession && (
               <>
                 {/* User Message Bubble (Right-aligned) */}
-                <div className="flex justify-end">
+                <div className="anim-fade-up flex justify-end">
                   <div className="max-w-lg bg-primary-tint text-on-primary-tint rounded-[12px] px-4 py-3 flex flex-col gap-2">
                     <div className="flex flex-wrap items-center gap-2">
                       {activeSession.attachmentName && (
@@ -1917,7 +1917,7 @@ export default function App() {
                 </div>
 
                 {/* Assistant Structured Audit Card (Left-aligned) */}
-                <div className="flex flex-col gap-2">
+                <div className="anim-fade-up flex flex-col gap-2">
                   <EvaluationCard
                     session={activeSession}
                     onCopyWa={() => void handleCopyWa("card")}
@@ -1932,7 +1932,7 @@ export default function App() {
                 {/* Follow-up Q&A Thread */}
                 {activeSession.followUps.map((msg) =>
                   msg.sender === "user" ? (
-                    <div key={msg.id} className="flex justify-end min-w-0">
+                    <div key={msg.id} className="anim-fade-up flex justify-end min-w-0">
                       <div className="max-w-[85%] sm:max-w-lg min-w-0 bg-primary-tint text-on-primary-tint rounded-[12px] px-4 py-3 flex flex-col gap-2">
                         {msg.attachmentName && (
                           <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-[10px] bg-light-surface border border-light-border text-light-on-surface max-w-full min-w-0">
@@ -1962,7 +1962,7 @@ export default function App() {
                       </div>
                     </div>
                   ) : (
-                    <div key={msg.id} className="flex justify-start min-w-0">
+                    <div key={msg.id} className="anim-fade-up flex justify-start min-w-0">
                       <div
                         className={
                           msg.action === "open_api_settings"
@@ -1995,7 +1995,7 @@ export default function App() {
             <>
               {localMessages.map((msg) =>
                 msg.sender === "user" ? (
-                  <div key={msg.id} className="flex justify-end min-w-0">
+                  <div key={msg.id} className="anim-fade-up flex justify-end min-w-0">
                     <div className="max-w-[85%] sm:max-w-lg min-w-0 bg-primary-tint text-on-primary-tint rounded-[12px] px-4 py-3 flex flex-col gap-2">
                       {msg.attachmentName && (
                         <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-[10px] bg-light-surface border border-light-border text-light-on-surface max-w-full min-w-0">
@@ -2025,7 +2025,7 @@ export default function App() {
                     </div>
                   </div>
                 ) : (
-                  <div key={msg.id} className="flex justify-start min-w-0">
+                  <div key={msg.id} className="anim-fade-up flex justify-start min-w-0">
                     <div className="max-w-[90%] sm:max-w-prose min-w-0 rounded-[12px] bg-light-surface border border-light-border px-4 py-3 flex flex-col items-start gap-3 shadow-sm">
                       <p className="text-[14px] leading-[22px] text-light-on-surface text-pretty [overflow-wrap:anywhere]">
                         {msg.text}
@@ -2047,7 +2047,7 @@ export default function App() {
           )}
 
           {pendingTurn && (
-            <div className="flex justify-end">
+            <div className="anim-fade-up flex justify-end">
               <div className="max-w-lg bg-primary-tint text-on-primary-tint rounded-[12px] px-4 py-3 flex flex-col gap-2">
                 {pendingTurn.fileName && (
                   <div className="flex flex-wrap items-center gap-2">
@@ -2081,14 +2081,20 @@ export default function App() {
           )}
 
           {submitting && (
-            <div className="flex justify-start">
+            <div className="anim-fade-up flex justify-start">
               <div className="inline-flex items-center gap-3 px-4 py-3 rounded-[12px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[14px] text-[var(--text-secondary)]">
-                <span className="inline-flex items-center gap-1 shrink-0" aria-hidden="true">
-                  <span className="w-1.5 h-1.5 rounded-full bg-primary animate-bounce [animation-delay:-0.3s]" />
-                  <span className="w-1.5 h-1.5 rounded-full bg-primary animate-bounce [animation-delay:-0.15s]" />
-                  <span className="w-1.5 h-1.5 rounded-full bg-primary animate-bounce" />
+                <span className="inline-flex items-end gap-[3px] h-4 shrink-0" aria-hidden="true">
+                  <span className="anim-wave-bar w-[3px] h-3 rounded-full bg-primary" />
+                  <span className="anim-wave-bar w-[3px] h-4 rounded-full bg-primary" />
+                  <span className="anim-wave-bar w-[3px] h-2.5 rounded-full bg-primary" />
+                  <span className="anim-wave-bar w-[3px] h-3.5 rounded-full bg-primary" />
                 </span>
-                <span className="min-w-0">{submitLabel}</span>
+                <span
+                  className="anim-shimmer min-w-0 rounded-[6px] px-1.5 py-0.5"
+                  style={{ backgroundColor: "transparent" }}
+                >
+                  {submitLabel}
+                </span>
                 <span className="font-mono text-[12px] leading-[16px] tabular-nums text-[var(--text-secondary)]/80 shrink-0 pl-1 border-l border-[var(--border-subtle)]">
                   {String(Math.floor(elapsedSeconds / 60)).padStart(2, "0")}:
                   {String(elapsedSeconds % 60).padStart(2, "0")}
@@ -2165,7 +2171,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => void handleRetryFailedEvaluations()}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] bg-primary text-on-primary text-[12px] font-medium hover:opacity-95 whitespace-nowrap"
+                    className="btn-tactile inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] bg-primary text-on-primary text-[12px] font-medium hover:opacity-95 whitespace-nowrap"
                   >
                     <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>Ulangi yang Gagal</span>
@@ -2353,7 +2359,7 @@ export default function App() {
                     onClick={handleStop}
                     aria-label="Hentikan"
                     title="Hentikan"
-                    className="inline-flex items-center justify-center w-10 h-10 rounded-full bg-danger text-on-danger shrink-0 transition-colors duration-150 hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger"
+                    className="btn-tactile inline-flex items-center justify-center w-10 h-10 rounded-full bg-danger text-on-danger shrink-0 transition-colors duration-150 hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger"
                   >
                     <Square className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
                   </button>
@@ -2362,7 +2368,7 @@ export default function App() {
                     type="submit"
                     disabled={!composerText.trim() && !attachedFile}
                     aria-label="Kirim pesan"
-                    className="inline-flex items-center justify-center w-10 h-10 rounded-full bg-primary text-on-primary shrink-0 transition-colors duration-150 hover:opacity-95 disabled:opacity-45 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                    className="btn-tactile inline-flex items-center justify-center w-10 h-10 rounded-full bg-primary text-on-primary shrink-0 transition-colors duration-150 hover:opacity-95 disabled:opacity-45 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                   >
                     <ArrowUp className="w-[18px] h-[18px]" aria-hidden="true" />
                   </button>
