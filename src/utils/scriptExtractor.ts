@@ -1,8 +1,3 @@
-import * as pdfjsLib from "pdfjs-dist";
-import pdfjsWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
-import mammoth from "mammoth";
-
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
 
 function extensionOf(file: File): string {
   const name = file.name.toLowerCase();
@@ -39,6 +34,11 @@ function cleanText(text: string): string {
 }
 
 async function extractPdfText(file: File): Promise<string> {
+  const [pdfjsLib, pdfjsWorkerModule] = await Promise.all([
+    import("pdfjs-dist"),
+    import("pdfjs-dist/build/pdf.worker.min.mjs?url"),
+  ]);
+  pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorkerModule.default;
   let pdf: Awaited<ReturnType<typeof pdfjsLib.getDocument>["promise"]>;
   let loadingTask: ReturnType<typeof pdfjsLib.getDocument>;
   try {
@@ -86,6 +86,8 @@ async function extractPdfText(file: File): Promise<string> {
 }
 
 async function extractDocxText(file: File): Promise<string> {
+  const mammothModule = await import("mammoth");
+  const mammoth = mammothModule.default ?? mammothModule;
   let text: string;
   try {
     const arrayBuffer = await file.arrayBuffer();
