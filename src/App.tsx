@@ -522,13 +522,36 @@ export default function App() {
           }))
         );
       }
-      setActiveSessionId(nextSessions[0]?.id ?? null);
+      let restoredId: string | null = null;
+      try {
+        const savedId = window.sessionStorage.getItem("bri_active_session_id");
+        if (savedId && nextSessions.some((s) => s.id === savedId)) {
+          restoredId = savedId;
+        }
+      } catch {
+        // Ignore restricted sessionStorage errors
+      }
+      setActiveSessionId(restoredId);
       storageLoadedRef.current = true;
     })();
     return () => {
       cancelled = true;
     };
   }, []);
+
+  // Persist active session only within the current tab (restores on refresh, clears on close)
+  useEffect(() => {
+    if (!storageLoadedRef.current) return;
+    try {
+      if (activeSessionId) {
+        window.sessionStorage.setItem("bri_active_session_id", activeSessionId);
+      } else {
+        window.sessionStorage.removeItem("bri_active_session_id");
+      }
+    } catch {
+      // Ignore restricted sessionStorage errors
+    }
+  }, [activeSessionId]);
 
   // Persist to IndexedDB, but only after the initial load so placeholder
   // seed data never overwrites stored histories.
@@ -898,6 +921,11 @@ export default function App() {
     setPendingTurn(null);
     setSubmitting(false);
     setActiveSessionId(null);
+    try {
+      window.sessionStorage.removeItem("bri_active_session_id");
+    } catch {
+      // Ignore restricted sessionStorage errors
+    }
     setLocalMessages([]);
     setErrorBanner(null);
     setNoticeBanner(null);
@@ -927,6 +955,11 @@ export default function App() {
   const handleDeleteSession = (id: string) => {
     const remaining = sessions.filter((s) => s.id !== id);
     if (activeSessionId === id) {
+      try {
+        window.sessionStorage.removeItem("bri_active_session_id");
+      } catch {
+        // Ignore restricted sessionStorage errors
+      }
       const idx = sessions.findIndex((s) => s.id === id);
       const fallback = remaining[idx] ?? remaining[idx - 1] ?? null;
       setActiveSessionId(fallback ? fallback.id : null);
