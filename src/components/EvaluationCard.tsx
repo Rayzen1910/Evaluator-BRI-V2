@@ -43,6 +43,8 @@ export const EvaluationCard: React.FC<EvaluationCardProps> = ({
   const { evaluation } = session;
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const videoInputRef = useRef<HTMLInputElement | null>(null);
+  const pulseTimerRef = useRef<number | null>(null);
+  const displayedScoreRef = useRef<number>(0);
 
   const [pickedVideoUrl, setPickedVideoUrl] = useState<string | null>(null);
   const [pickedVideoName, setPickedVideoName] = useState<string | null>(null);
@@ -52,6 +54,9 @@ export const EvaluationCard: React.FC<EvaluationCardProps> = ({
   const [overrideWaCopied, setOverrideWaCopied] = useState(false);
   const [exportingExcel, setExportingExcel] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [pulsedChecklistIdx, setPulsedChecklistIdx] = useState<number | null>(null);
+  const [pulsedTranscriptIdx, setPulsedTranscriptIdx] = useState<number | null>(null);
+  const [displayedScore, setDisplayedScore] = useState<number>(0);
 
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({
     summary: true,
@@ -66,6 +71,8 @@ export const EvaluationCard: React.FC<EvaluationCardProps> = ({
     setChecklistOverrides({});
     setOverrideWaCopied(false);
     setActionError(null);
+    setPulsedChecklistIdx(null);
+    setPulsedTranscriptIdx(null);
     setPickedVideoName(null);
     setPickedVideoUrl((prev) => {
       if (prev) URL.revokeObjectURL(prev);
@@ -82,10 +89,38 @@ export const EvaluationCard: React.FC<EvaluationCardProps> = ({
     };
   }, [pickedVideoUrl]);
 
+  useEffect(() => {
+    return () => {
+      if (pulseTimerRef.current !== null) {
+        window.clearTimeout(pulseTimerRef.current);
+      }
+    };
+  }, []);
+
   const activeVideoUrl = pickedVideoUrl ?? localVideoUrl ?? null;
 
   const toggle = (key: string) => {
     setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const triggerPulse = (kind: "checklist" | "transcript", index: number) => {
+    if (pulseTimerRef.current !== null) {
+      window.clearTimeout(pulseTimerRef.current);
+    }
+    if (kind === "checklist") {
+      setPulsedTranscriptIdx(null);
+      setPulsedChecklistIdx(null);
+      window.requestAnimationFrame(() => setPulsedChecklistIdx(index));
+    } else {
+      setPulsedChecklistIdx(null);
+      setPulsedTranscriptIdx(null);
+      window.requestAnimationFrame(() => setPulsedTranscriptIdx(index));
+    }
+    pulseTimerRef.current = window.setTimeout(() => {
+      setPulsedChecklistIdx(null);
+      setPulsedTranscriptIdx(null);
+      pulseTimerRef.current = null;
+    }, 950);
   };
 
   const handleSelectLocalVideo = (file: File) => {
@@ -150,6 +185,43 @@ export const EvaluationCard: React.FC<EvaluationCardProps> = ({
     [session, checklistOverrides]
   );
 
+  // Brief lightweight score count-up (~500ms) respecting prefers-reduced-motion.
+  useEffect(() => {
+    const target = checklistSummary.scorePercent;
+    const prefersReduced =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (prefersReduced) {
+      displayedScoreRef.current = target;
+      setDisplayedScore(target);
+      return;
+    }
+    const from = displayedScoreRef.current;
+    if (from === target) {
+      setDisplayedScore(target);
+      return;
+    }
+    const duration = 500;
+    let startTime: number | null = null;
+    let rafId = 0;
+    const step = (now: number) => {
+      if (startTime === null) startTime = now;
+      const t = Math.min(1, (now - startTime) / duration);
+      const eased = 1 - Math.pow(1 - t, 3);
+      const value = Math.round(from + (target - from) * eased);
+      displayedScoreRef.current = value;
+      setDisplayedScore(value);
+      if (t < 1) {
+        rafId = window.requestAnimationFrame(step);
+      } else {
+        displayedScoreRef.current = target;
+        setDisplayedScore(target);
+      }
+    };
+    rafId = window.requestAnimationFrame(step);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [checklistSummary.scorePercent, session.id]);
+
   const getItemState = (itemPassed: boolean, originalIndex: number): ChecklistOverrideState =>
     checklistOverrides[originalIndex] ?? (itemPassed ? "passed" : "missed");
 
@@ -168,6 +240,7 @@ export const EvaluationCard: React.FC<EvaluationCardProps> = ({
       }
       return next;
     });
+    triggerPulse("checklist", originalIndex);
   };
 
   const sortedChecklist = useMemo(() => {
@@ -282,8 +355,25 @@ export const EvaluationCard: React.FC<EvaluationCardProps> = ({
           >
             <span className="text-[12px] leading-[16px] font-medium">Skor Checklist:</span>
             <span className="font-mono text-[12px] leading-[16px] font-semibold tabular-nums">
-              {checklistSummary.scorePercent}% ({checklistSummary.passedCount}/{checklistSummary.totalCount})
+              {displayedScore}% ({checklistSummary.passedCount}/{checklistSummary.totalCount})
             </span>
+          </div>
+          <div
+            className="w-full h-1.5 rounded-full bg-[var(--bg-surface-muted,theme(colors.light-surface-subtle))] overflow-hidden order-last"
+            aria-hidden="true"
+          >
+            <div
+              className={`h-full rounded-full transition-[width] duration-500 ease-out ${
+                checklistSummary.scorePercent >= 85 &&
+                checklistSummary.missedCount === 0 &&
+                checklistSummary.manualCount === 0
+                  ? "bg-whatsapp"
+                  : checklistSummary.scorePercent >= 60
+                    ? "bg-warning"
+                    : "bg-danger"
+              }`}
+              style={{ width: `${Math.max(0, Math.min(100, checklistSummary.scorePercent))}%` }}
+            />
           </div>
 
           {evaluation.kpis.map((kpi, i) => {
@@ -384,10 +474,10 @@ export const EvaluationCard: React.FC<EvaluationCardProps> = ({
         <button
           type="button"
           onClick={() => void handleCopyWaClick()}
-          className="inline-flex items-center justify-center gap-2 px-3 py-2 rounded-[10px] bg-whatsapp text-on-whatsapp text-[12px] leading-[16px] font-medium transition-colors duration-150 hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-whatsapp whitespace-nowrap shrink-0"
+          className="btn-tactile inline-flex items-center justify-center gap-2 px-3 py-2 rounded-[10px] bg-whatsapp text-on-whatsapp text-[12px] leading-[16px] font-medium transition-colors duration-150 hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-whatsapp whitespace-nowrap shrink-0"
         >
           {displayedWaCopied ? (
-            <Check className="w-4 h-4" aria-hidden="true" />
+            <Check key="copied" className="anim-menu-pop w-4 h-4" aria-hidden="true" />
           ) : (
             <Copy className="w-4 h-4" aria-hidden="true" />
           )}
@@ -398,7 +488,7 @@ export const EvaluationCard: React.FC<EvaluationCardProps> = ({
           type="button"
           disabled={exportingExcel}
           onClick={() => void handleExportExcel()}
-          className="inline-flex items-center justify-center gap-2 px-3 py-2 rounded-[10px] bg-[var(--bg-surface,theme(colors.light-surface))] text-[var(--text-primary,theme(colors.light-on-surface))] border border-[var(--border-subtle,theme(colors.light-border))] text-[12px] leading-[16px] font-medium transition-colors duration-150 hover:bg-[var(--bg-surface-muted,theme(colors.light-surface-subtle))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary whitespace-nowrap shrink-0 disabled:opacity-60 disabled:cursor-wait"
+          className="btn-tactile inline-flex items-center justify-center gap-2 px-3 py-2 rounded-[10px] bg-[var(--bg-surface,theme(colors.light-surface))] text-[var(--text-primary,theme(colors.light-on-surface))] border border-[var(--border-subtle,theme(colors.light-border))] text-[12px] leading-[16px] font-medium transition-colors duration-150 hover:bg-[var(--bg-surface-muted,theme(colors.light-surface-subtle))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary whitespace-nowrap shrink-0 disabled:opacity-60 disabled:cursor-wait"
         >
           {exportingExcel ? (
             <Loader2 className="w-4 h-4 animate-spin text-primary" aria-hidden="true" />
@@ -486,49 +576,63 @@ export const EvaluationCard: React.FC<EvaluationCardProps> = ({
               aria-hidden="true"
             />
           </button>
-          {openSections.transcript && (
-            <div className="px-4 pb-4 pt-1 flex flex-col gap-2.5">
-              {evaluation.transcript.length === 0 ? (
-                <p className="text-[14px] text-[var(--text-secondary,theme(colors.light-on-surface-muted))]">
-                  Tidak ada catatan transkrip untuk sesi ini.
-                </p>
-              ) : (
-                evaluation.transcript.map((line, idx) => {
-                  const cleanTs = `[${line.timestamp.replace(/^\[|\]$/g, "")}]`;
-                  return (
-                    <div key={idx} className="flex items-baseline gap-3">
-                      {activeVideoUrl ? (
-                        <button
-                          type="button"
-                          onClick={() => handleJumpToTimestamp(cleanTs)}
-                          title={`Lompat ke ${cleanTs}`}
-                          className={`font-mono text-[12px] leading-[16px] font-medium tabular-nums shrink-0 underline decoration-dotted hover:opacity-80 cursor-pointer ${
-                            line.flagged ? "text-danger" : "text-primary"
-                          }`}
-                        >
-                          {cleanTs}
-                        </button>
-                      ) : (
-                        <span
-                          className={`font-mono text-[12px] leading-[16px] font-medium tabular-nums shrink-0 ${
-                            line.flagged ? "text-danger" : "text-primary"
-                          }`}
-                        >
-                          {cleanTs}
-                        </span>
-                      )}
-                      <div className="text-[14px] leading-[22px] text-[var(--text-secondary,theme(colors.light-on-surface-muted))]">
-                        <span className="font-medium text-[var(--text-primary,theme(colors.light-on-surface))] mr-1.5">
-                          {line.speaker}:
-                        </span>
-                        <span>&ldquo;{line.text}&rdquo;</span>
+          <div
+            className="anim-accordion"
+            data-open={openSections.transcript ? "true" : "false"}
+            aria-hidden={!openSections.transcript}
+          >
+            <div className="min-h-0 overflow-hidden">
+              <div className="px-4 pb-4 pt-1 flex flex-col gap-2.5">
+                {evaluation.transcript.length === 0 ? (
+                  <p className="text-[14px] text-[var(--text-secondary,theme(colors.light-on-surface-muted))]">
+                    Tidak ada catatan transkrip untuk sesi ini.
+                  </p>
+                ) : (
+                  evaluation.transcript.map((line, idx) => {
+                    const cleanTs = `[${line.timestamp.replace(/^\[|\]$/g, "")}]`;
+                    return (
+                      <div
+                        key={idx}
+                        className={`flex items-baseline gap-3 rounded-[8px] px-1.5 -mx-1.5 ${
+                          pulsedTranscriptIdx === idx ? "anim-pulse-row" : ""
+                        }`}
+                      >
+                        {activeVideoUrl ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              handleJumpToTimestamp(cleanTs);
+                              triggerPulse("transcript", idx);
+                            }}
+                            title={`Lompat ke ${cleanTs}`}
+                            className={`font-mono text-[12px] leading-[16px] font-medium tabular-nums shrink-0 underline decoration-dotted hover:opacity-80 cursor-pointer ${
+                              line.flagged ? "text-danger" : "text-primary"
+                            }`}
+                          >
+                            {cleanTs}
+                          </button>
+                        ) : (
+                          <span
+                            className={`font-mono text-[12px] leading-[16px] font-medium tabular-nums shrink-0 ${
+                              line.flagged ? "text-danger" : "text-primary"
+                            }`}
+                          >
+                            {cleanTs}
+                          </span>
+                        )}
+                        <div className="text-[14px] leading-[22px] text-[var(--text-secondary,theme(colors.light-on-surface-muted))]">
+                          <span className="font-medium text-[var(--text-primary,theme(colors.light-on-surface))] mr-1.5">
+                            {line.speaker}:
+                          </span>
+                          <span>&ldquo;{line.text}&rdquo;</span>
+                        </div>
                       </div>
-                    </div>
-                  );
-                })
-              )}
+                    );
+                  })
+                )}
+              </div>
             </div>
-          )}
+          </div>
         </div>
 
         {/* 3. Checklist Roleplay */}
@@ -557,113 +661,124 @@ export const EvaluationCard: React.FC<EvaluationCardProps> = ({
               aria-hidden="true"
             />
           </button>
-          {openSections.checklist && (
-            <div className="px-4 pb-4 pt-1 flex flex-col gap-2">
-              {checklistSummary.hasOverrides && (
-                <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-[8px] bg-primary-tint/60 text-[12px] text-on-primary-tint">
-                  <span>Ada penyesuaian manual — skor dan format WA ikut diperbarui.</span>
-                  <button
-                    type="button"
-                    onClick={() => setChecklistOverrides({})}
-                    className="font-semibold underline whitespace-nowrap shrink-0"
-                  >
-                    Reset
-                  </button>
-                </div>
-              )}
+          <div
+            className="anim-accordion"
+            data-open={openSections.checklist ? "true" : "false"}
+            aria-hidden={!openSections.checklist}
+          >
+            <div className="min-h-0 overflow-hidden">
+              <div className="px-4 pb-4 pt-1 flex flex-col gap-2">
+                {checklistSummary.hasOverrides && (
+                  <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-[8px] bg-primary-tint/60 text-[12px] text-on-primary-tint">
+                    <span>Ada penyesuaian manual — skor dan format WA ikut diperbarui.</span>
+                    <button
+                      type="button"
+                      onClick={() => setChecklistOverrides({})}
+                      className="font-semibold underline whitespace-nowrap shrink-0"
+                    >
+                      Reset
+                    </button>
+                  </div>
+                )}
 
-              {sortedChecklist.map(({ item, originalIndex }) => {
-                const state = getItemState(item.passed, originalIndex);
-                const cleanTs = item.timestamp
-                  ? `[${item.timestamp.replace(/^\[|\]$/g, "")}]`
-                  : "";
-                return (
-                  <div
-                    key={originalIndex}
-                    className={`flex flex-col gap-2 px-3 py-2.5 rounded-[10px] ${
-                      state === "passed"
-                        ? "bg-whatsapp-tint/70 text-on-whatsapp-tint"
-                        : state === "manual"
-                          ? "bg-warning-tint text-on-warning-tint"
-                          : "bg-danger-tint text-on-danger-tint"
-                    }`}
-                  >
-                    <div className="flex items-start gap-2.5">
-                      {state === "passed" ? (
-                        <CheckCircle2 className="w-4 h-4 text-whatsapp shrink-0 mt-0.5" aria-hidden="true" />
-                      ) : state === "manual" ? (
-                        <AlertTriangle className="w-4 h-4 text-warning shrink-0 mt-0.5" aria-hidden="true" />
-                      ) : (
-                        <XCircle className="w-4 h-4 text-danger shrink-0 mt-0.5" aria-hidden="true" />
-                      )}
-                      <div className="flex-1 min-w-0">
-                        <p className="text-[14px] leading-[20px]">
-                          {item.item}
-                          {cleanTs ? (
-                            activeVideoUrl ? (
-                              <button
-                                type="button"
-                                onClick={() => handleJumpToTimestamp(cleanTs)}
-                                title={`Lompat ke ${cleanTs}`}
-                                className="font-mono text-[12px] tabular-nums ml-1.5 underline decoration-dotted hover:opacity-80 cursor-pointer"
-                              >
-                                {cleanTs}
-                              </button>
-                            ) : (
-                              <span className="font-mono text-[12px] tabular-nums ml-1.5 opacity-85">
-                                {cleanTs}
-                              </span>
-                            )
-                          ) : null}
-                        </p>
-                        {item.note && (
-                          <p className="text-[12px] leading-[18px] opacity-85 mt-0.5">
-                            {item.note}
-                          </p>
+                {sortedChecklist.map(({ item, originalIndex }) => {
+                  const state = getItemState(item.passed, originalIndex);
+                  const cleanTs = item.timestamp
+                    ? `[${item.timestamp.replace(/^\[|\]$/g, "")}]`
+                    : "";
+                  return (
+                    <div
+                      key={originalIndex}
+                      className={`flex flex-col gap-2 px-3 py-2.5 rounded-[10px] ${
+                        pulsedChecklistIdx === originalIndex ? "anim-pulse-row " : ""
+                      }${
+                        state === "passed"
+                          ? "bg-whatsapp-tint/70 text-on-whatsapp-tint"
+                          : state === "manual"
+                            ? "bg-warning-tint text-on-warning-tint"
+                            : "bg-danger-tint text-on-danger-tint"
+                      }`}
+                    >
+                      <div className="flex items-start gap-2.5">
+                        {state === "passed" ? (
+                          <CheckCircle2 className="w-4 h-4 text-whatsapp shrink-0 mt-0.5" aria-hidden="true" />
+                        ) : state === "manual" ? (
+                          <AlertTriangle className="w-4 h-4 text-warning shrink-0 mt-0.5" aria-hidden="true" />
+                        ) : (
+                          <XCircle className="w-4 h-4 text-danger shrink-0 mt-0.5" aria-hidden="true" />
                         )}
+                        <div className="flex-1 min-w-0">
+                          <p className="text-[14px] leading-[20px]">
+                            {item.item}
+                            {cleanTs ? (
+                              activeVideoUrl ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    handleJumpToTimestamp(cleanTs);
+                                    triggerPulse("checklist", originalIndex);
+                                  }}
+                                  title={`Lompat ke ${cleanTs}`}
+                                  className="font-mono text-[12px] tabular-nums ml-1.5 underline decoration-dotted hover:opacity-80 cursor-pointer"
+                                >
+                                  {cleanTs}
+                                </button>
+                              ) : (
+                                <span className="font-mono text-[12px] tabular-nums ml-1.5 opacity-85">
+                                  {cleanTs}
+                                </span>
+                              )
+                            ) : null}
+                          </p>
+                          {item.note && (
+                            <p className="text-[12px] leading-[18px] opacity-85 mt-0.5">
+                              {item.note}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Manual Reviewer Override Controls */}
+                      <div
+                        role="group"
+                        aria-label={`Ubah status ${item.item}`}
+                        className="flex flex-wrap items-center gap-1.5 pl-6"
+                      >
+                        {(
+                          [
+                            { id: "passed", label: "Sesuai" },
+                            { id: "missed", label: "Terlewat" },
+                            { id: "manual", label: "Perlu Cek Manual" },
+                          ] as const
+                        ).map((opt) => {
+                          const active = state === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              aria-pressed={active}
+                              onClick={() => setItemState(originalIndex, item.passed, opt.id)}
+                              className={`px-2 py-0.5 rounded-full text-[11px] leading-[16px] font-medium border transition-colors ${
+                                active
+                                  ? opt.id === "passed"
+                                    ? "bg-whatsapp text-on-whatsapp border-whatsapp"
+                                    : opt.id === "manual"
+                                      ? "bg-warning text-white border-warning"
+                                      : "bg-danger text-on-danger border-danger"
+                                  : "bg-[var(--bg-surface,theme(colors.light-surface))]/80 text-[var(--text-primary,theme(colors.light-on-surface))] border-[var(--border-subtle,theme(colors.light-border))] hover:opacity-90"
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
-
-                    {/* Manual Reviewer Override Controls */}
-                    <div
-                      role="group"
-                      aria-label={`Ubah status ${item.item}`}
-                      className="flex flex-wrap items-center gap-1.5 pl-6"
-                    >
-                      {(
-                        [
-                          { id: "passed", label: "Sesuai" },
-                          { id: "missed", label: "Terlewat" },
-                          { id: "manual", label: "Perlu Cek Manual" },
-                        ] as const
-                      ).map((opt) => {
-                        const active = state === opt.id;
-                        return (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            aria-pressed={active}
-                            onClick={() => setItemState(originalIndex, item.passed, opt.id)}
-                            className={`px-2 py-0.5 rounded-full text-[11px] leading-[16px] font-medium border transition-colors ${
-                              active
-                                ? opt.id === "passed"
-                                  ? "bg-whatsapp text-on-whatsapp border-whatsapp"
-                                  : opt.id === "manual"
-                                    ? "bg-warning text-white border-warning"
-                                    : "bg-danger text-on-danger border-danger"
-                                : "bg-[var(--bg-surface,theme(colors.light-surface))]/80 text-[var(--text-primary,theme(colors.light-on-surface))] border-[var(--border-subtle,theme(colors.light-border))] hover:opacity-90"
-                            }`}
-                          >
-                            {opt.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
             </div>
-          )}
+          </div>
         </div>
 
         {/* 4. Visual & Gestur */}
